@@ -10,6 +10,7 @@ import {
   KeySquare,
   Package,
   MonitorSmartphone,
+  BarChart3,
   type LucideIcon,
 } from 'lucide-react';
 import { createClient } from '@/app/lib/supabase/server';
@@ -24,6 +25,7 @@ const NAV: { href: string; label: string; icon: LucideIcon; adminOnly?: boolean 
   { href: '/admin/cobranza', label: 'Cobranza', icon: Receipt },
   { href: '/admin/dispositivos', label: 'Dispositivos', icon: MonitorSmartphone },
   { href: '/admin/productos', label: 'Productos', icon: Package },
+  { href: '/admin/reportes', label: 'Reportes', icon: BarChart3, adminOnly: true },
   { href: '/admin/api-keys', label: 'API de validación', icon: KeySquare, adminOnly: true },
   { href: '/admin/operadores', label: 'Operadores', icon: UserCog, adminOnly: true },
   { href: '/admin/perfil', label: 'Mi perfil / 2FA', icon: ShieldCheck },
