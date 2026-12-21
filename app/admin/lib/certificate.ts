@@ -36,6 +36,7 @@ function fingerprint(l: License) {
 export function buildLicenseCertificate(
   license: License,
   operator: CertificateOperator | null,
+  logoPng: Buffer | null = null,
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
@@ -59,10 +60,23 @@ export function buildLicenseCertificate(
 
     // ---------- Header ----------
     doc.rect(0, 0, W, 120).fill('#0f172a');
-    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(22).text('GRAVITY LABS', M, 34);
-    doc.fillColor('#93c5fd').font('Helvetica').fontSize(10).text('Soluciones digitales para el negocio', M, 62);
-    doc.fillColor('#fbbf24').font('Helvetica-Bold').fontSize(15).text('CONSTANCIA DE LICENCIA DE SOFTWARE', M, 80);
-    doc.fillColor('#e2e8f0').font('Helvetica').fontSize(10).text('Ecosistema VELVET · Producto: VELVET Prices', M, 100);
+
+    // Logo dentro de un círculo blanco
+    let tx = M;
+    if (logoPng) {
+      try {
+        doc.circle(M + 32, 58, 32).fill('#ffffff');
+        doc.image(logoPng, M + 10, 36, { width: 44, height: 44 });
+        tx = M + 84;
+      } catch {
+        // logo no procesable: se omite
+      }
+    }
+
+    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(22).text('GRAVITY LABS', tx, 34);
+    doc.fillColor('#93c5fd').font('Helvetica').fontSize(10).text('Soluciones digitales para el negocio', tx, 62);
+    doc.fillColor('#fbbf24').font('Helvetica-Bold').fontSize(15).text('CONSTANCIA DE LICENCIA DE SOFTWARE', tx, 80);
+    doc.fillColor('#e2e8f0').font('Helvetica').fontSize(10).text('Ecosistema VELVET · Producto: VELVET Prices', tx, 100);
 
     y = 150;
 

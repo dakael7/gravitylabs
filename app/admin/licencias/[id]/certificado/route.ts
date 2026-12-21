@@ -1,3 +1,5 @@
+import { readFile } from 'fs/promises';
+import path from 'path';
 import { createClient } from '@/app/lib/supabase/server';
 import { buildLicenseCertificate, type CertificateOperator } from '../../../lib/certificate';
 import type { License } from '../../../lib';
@@ -47,9 +49,17 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     }
   }
 
+  // Logo corporativo (PNG en public/)
+  let logoPng: Buffer | null = null;
+  try {
+    logoPng = await readFile(path.join(process.cwd(), 'public/images/res/logo_gl.png'));
+  } catch {
+    logoPng = null;
+  }
+
   let pdf: Buffer;
   try {
-    pdf = await buildLicenseCertificate(l, certOperator);
+    pdf = await buildLicenseCertificate(l, certOperator, logoPng);
   } catch (err) {
     console.error('certificate generation failed', err);
     return new Response(
