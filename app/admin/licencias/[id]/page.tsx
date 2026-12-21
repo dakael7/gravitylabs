@@ -14,6 +14,7 @@ import {
 import { LicenseActions } from './LicenseActions';
 import { ComprobanteLink } from './ComprobanteLink';
 import { CertificadoButton } from './CertificadoButton';
+import { DevicesSection, type DeviceRow } from './DevicesSection';
 import type { Operator } from '../../lib';
 
 
@@ -37,11 +38,12 @@ export default async function LicenciaDetailPage({
     : { data: null };
   const role = ((me as Pick<Operator, 'role'> | null)?.role ?? 'operator') as Operator['role'];
 
-  const [{ data: renewed }, { data: renewsFrom }, events] = await Promise.all([
+  const [{ data: renewed }, { data: renewsFrom }, { data: devices }, events] = await Promise.all([
     supabase.from('licenses').select('license_key, id').eq('renewed_from_id', id),
     l.renewed_from_id
       ? supabase.from('licenses').select('license_key, id').eq('id', l.renewed_from_id).single()
       : Promise.resolve({ data: null }),
+    supabase.from('v_devices').select('*').eq('license_id', id).order('activated_at', { ascending: false }),
     getLicenseEvents(id),
   ]);
 
@@ -131,6 +133,13 @@ export default async function LicenciaDetailPage({
           )}
         </div>
       </section>
+
+      <DevicesSection
+        licenseId={id}
+        devices={(devices ?? []) as DeviceRow[]}
+        maxDevices={l.max_devices ?? 1}
+        isAdmin={role === 'admin'}
+      />
 
       <section>
         <h2 className="font-display mb-3 text-lg font-semibold text-bone">Auditoría</h2>

@@ -7,7 +7,7 @@ import { createClient as createBrowserClient } from '@/app/lib/supabase/client';
 import { issueLicense, type IssueLicenseInput } from '../../actions';
 import { ensureAal2 } from '../../components/totp';
 import { uploadComprobante } from '../../components/upload';
-import type { Client, OperatorRole } from '../../lib';
+import type { Client, OperatorRole, Product } from '../../lib';
 
 const inputCls =
   'w-full rounded-xl border border-space-border bg-space-deep px-3 py-2 text-sm text-bone outline-none focus:border-indigo-primary';
@@ -15,7 +15,15 @@ const labelCls = 'flex flex-col gap-1 text-xs text-muted';
 
 type ClientLite = Pick<Client, 'id' | 'rif' | 'name' | 'legal_name'>;
 
-export function NuevaLicenciaForm({ clients, role }: { clients: ClientLite[]; role: OperatorRole }) {
+export function NuevaLicenciaForm({
+  clients,
+  products,
+  role,
+}: {
+  clients: ClientLite[];
+  products: Product[];
+  role: OperatorRole;
+}) {
   const router = useRouter();
   const [clientMode, setClientMode] = useState<'existing' | 'new'>('existing');
   const [paymentCondition, setPaymentCondition] = useState<'cash' | 'credit'>('cash');
@@ -65,6 +73,8 @@ export function NuevaLicenciaForm({ clients, role }: { clients: ClientLite[]; ro
         const input: IssueLicenseInput = {
           client_id: clientMode === 'existing' ? String(fd.get('client_id')) : undefined,
           new_client: newClient,
+          product_id: String(fd.get('product_id') ?? '') || undefined,
+          max_devices: Number(fd.get('max_devices')) || 1,
           duration_days: Number(fd.get('duration_days')),
           payment_condition: paymentCondition,
           credit_days: paymentCondition === 'credit' ? Number(fd.get('credit_days')) : undefined,
@@ -178,6 +188,32 @@ export function NuevaLicenciaForm({ clients, role }: { clients: ClientLite[]; ro
             </label>
           </div>
         )}
+      </fieldset>
+
+      {/* Producto */}
+      <fieldset>
+        <legend className="overline mb-3">Software</legend>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className={labelCls}>
+            Producto *
+            <select name="product_id" required className={inputCls} defaultValue={products[0]?.id ?? ''}>
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {p.version ? ` · v${p.version}` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={labelCls}>
+            Dispositivos simultáneos *
+            <input name="max_devices" type="number" min={1} defaultValue={1} required className={inputCls} />
+          </label>
+        </div>
+        <p className="mt-2 text-xs text-muted">
+          La licencia solo podrá activarse en el software elegido y en hasta N
+          dispositivos a la vez. Un equipo solo puede tener una licencia activa.
+        </p>
       </fieldset>
 
       {/* Vigencia */}

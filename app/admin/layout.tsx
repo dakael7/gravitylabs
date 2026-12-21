@@ -8,6 +8,8 @@ import {
   ShieldCheck,
   UserCog,
   KeySquare,
+  Package,
+  MonitorSmartphone,
   type LucideIcon,
 } from 'lucide-react';
 import { createClient } from '@/app/lib/supabase/server';
@@ -20,6 +22,8 @@ const NAV: { href: string; label: string; icon: LucideIcon; adminOnly?: boolean 
   { href: '/admin/clientes', label: 'Clientes', icon: Users },
   { href: '/admin/licencias', label: 'Licencias', icon: KeyRound },
   { href: '/admin/cobranza', label: 'Cobranza', icon: Receipt },
+  { href: '/admin/dispositivos', label: 'Dispositivos', icon: MonitorSmartphone },
+  { href: '/admin/productos', label: 'Productos', icon: Package },
   { href: '/admin/api-keys', label: 'API de validación', icon: KeySquare, adminOnly: true },
   { href: '/admin/operadores', label: 'Operadores', icon: UserCog, adminOnly: true },
   { href: '/admin/perfil', label: 'Mi perfil / 2FA', icon: ShieldCheck },
@@ -61,7 +65,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       <aside className="fixed inset-y-0 left-0 z-20 flex w-60 flex-col border-r border-space-border bg-space-deep/80 backdrop-blur-xl max-lg:hidden">
         <div className="border-b border-space-border px-5 py-5">
           <p className="overline">Gravity Labs</p>
-          <p className="font-display text-lg font-bold text-bone">Licencias VELVET</p>
+          <p className="font-display text-lg font-bold text-bone">Panel Gravity Labs</p>
         </div>
         <nav className="flex-1 space-y-1 overflow-y-auto p-3">
           {nav.map(({ href, label, icon: Icon }) => (

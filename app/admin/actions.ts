@@ -8,6 +8,7 @@ import { revalidatePath } from 'next/cache';
 import type {
   Client,
   License,
+  LicenseDevice,
   LicenseEvent,
   Operator,
   OperatorRole,
@@ -72,7 +73,9 @@ async function logEvent(
       | 'api_key_revoked'
       | 'submitted'
       | 'approved'
-      | 'rejected';
+      | 'rejected'
+      | 'device_activated'
+      | 'device_deactivated';
     payload?: Record<string, unknown>;
     totp?: boolean;
     operatorId?: string;
@@ -154,7 +157,9 @@ export async function updateClient(id: string, input: Partial<ClientInput> & { a
 export interface IssueLicenseInput {
   client_id?: string;
   new_client?: ClientInput;
+  product_id?: string;
   duration_days: number;
+  max_devices?: number;
   payment_condition: PaymentCondition;
   amount?: number;
   currency?: string;
@@ -203,6 +208,21 @@ export async function issueLicense(input: IssueLicenseInput) {
 
   const clientId = await resolveClientId(supabase, operator.id, input);
 
+  // Producto (software) de la licencia; default: VELVET Prices
+  let productId = input.product_id ?? null;
+  let productName = 'VELVET Prices';
+  if (productId) {
+    const { data: prod } = await supabase.from('products').select('id, name, active').eq('id', productId).single();
+    if (!prod) throw new Error('Producto no encontrado');
+    if (!prod.active) throw new Error('El producto está inactivo');
+    productName = prod.name;
+  } else {
+    const { data: prod } = await supabase.from('products').select('id, name').eq('code', 'velvet-prices').maybeSingle();
+    productId = prod?.id ?? null;
+    if (prod) productName = prod.name;
+  }
+  const maxDevices = Math.max(1, input.max_devices ?? 1);
+
   const now = new Date();
   const expiresAt = new Date(now.getTime() + input.duration_days * 86_400_000);
   const paymentDueAt =
@@ -215,6 +235,9 @@ export async function issueLicense(input: IssueLicenseInput) {
     .insert({
       license_key: generateLicenseKey(),
       client_id: clientId,
+      product: productName,
+      product_id: productId,
+      max_devices: maxDevices,
       duration_days: input.duration_days,
       starts_at: now.toISOString(),
       expires_at: expiresAt.toISOString(),
@@ -365,6 +388,8 @@ export async function renewLicense(
       license_key: generateLicenseKey(),
       client_id: old.client_id,
       product: old.product,
+      product_id: old.product_id ?? null,
+      max_devices: old.max_devices ?? 1,
       duration_days: input.duration_days,
       starts_at: base.toISOString(),
       expires_at: expiresAt.toISOString(),
@@ -691,6 +716,97 @@ export async function updateMyProfile(input: { signature_path?: string | null; j
     .eq('id', operator.id);
   if (error) throw new Error(error.message);
   revalidatePath('/admin/perfil');
+}
+
+// ---------------------------------------------------------------
+// PRODUCTS (catálogo de softwares — solo admin escribe)
+// ---------------------------------------------------------------
+
+export interface ProductInput {
+  code: string;
+  name: string;
+  description?: string;
+  version?: string;
+  active?: boolean;
+}
+
+export async function createProduct(input: ProductInput) {
+  const { supabase } = await requireAdmin();
+  const { data, error } = await supabase
+    .from('products')
+    .insert({
+      code: input.code.trim().toLowerCase(),
+      name: input.name.trim(),
+      description: input.description?.trim() || null,
+      version: input.version?.trim() || null,
+      active: input.active ?? true,
+    })
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  revalidatePath('/admin/productos');
+  return data;
+}
+
+export async function updateProduct(id: string, input: Partial<ProductInput>) {
+  const { supabase } = await requireAdmin();
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (input.name !== undefined) patch.name = input.name.trim();
+  if (input.description !== undefined) patch.description = input.description?.trim() || null;
+  if (input.version !== undefined) patch.version = input.version?.trim() || null;
+  if (input.active !== undefined) patch.active = input.active;
+  const { error } = await supabase.from('products').update(patch).eq('id', id);
+  if (error) throw new Error(error.message);
+  revalidatePath('/admin/productos');
+}
+
+// ---------------------------------------------------------------
+// LICENSE DEVICES (lectura operadores; desactivación manual: admin)
+// ---------------------------------------------------------------
+
+export async function getLicenseDevices(licenseId: string) {
+  const { supabase } = await requireOperator();
+  const { data } = await supabase
+    .from('license_devices')
+    .select('id, license_id, product_id, device_id, device_name, status, activated_at, last_seen_at, deactivated_at, deactivate_reason')
+    .eq('license_id', licenseId)
+    .order('activated_at', { ascending: false });
+  return (data ?? []) as LicenseDevice[];
+}
+
+// Desactiva un dispositivo desde el panel (equivale a "liberar" la licencia
+// en ese equipo). La vigencia de la licencia no cambia.
+export async function deactivateLicenseDevice(licenseId: string, deviceRowId: string, reason?: string) {
+  const { supabase, operator } = await requireAdmin();
+  const { data: dev } = await supabase
+    .from('license_devices')
+    .select('id, device_id, device_name, status')
+    .eq('id', deviceRowId)
+    .eq('license_id', licenseId)
+    .single();
+  if (!dev) throw new Error('Dispositivo no encontrado');
+  if (dev.status !== 'active') throw new Error('El dispositivo ya está inactivo');
+
+  const now = new Date().toISOString();
+  const { error } = await supabase
+    .from('license_devices')
+    .update({
+      status: 'inactive',
+      deactivated_at: now,
+      deactivate_reason: reason?.trim() || 'Desactivado desde el panel',
+      updated_at: now,
+    })
+    .eq('id', deviceRowId);
+  if (error) throw new Error(error.message);
+
+  await logEvent(supabase, {
+    license_id: licenseId,
+    action: 'device_deactivated',
+    payload: { device_id: dev.device_id, device_name: dev.device_name, reason: reason ?? null, via: 'panel' },
+    operatorId: operator.id,
+  });
+  revalidatePath(`/admin/licencias/${licenseId}`);
+  revalidatePath('/admin/dispositivos');
 }
 
 // ---------------------------------------------------------------

@@ -99,9 +99,9 @@ Deno.serve(async (req) => {
   let query = supabase
     .from('v_licenses')
     .select(
-      'license_key, product, status, effective_status, starts_at, expires_at, ' +
+      'id, license_key, product, product_id, product_name, status, effective_status, starts_at, expires_at, ' +
       'duration_days, payment_condition, payment_status, payment_due_at, ' +
-      'max_consultants, max_assets, client_rif, client_name, amount, currency',
+      'max_consultants, max_assets, max_devices, client_rif, client_name, amount, currency',
     );
 
   query = licenseKey ? query.eq('license_key', licenseKey) : query.eq('client_rif', rif!);
@@ -109,12 +109,36 @@ Deno.serve(async (req) => {
   const { data: licenses, error } = await query;
   if (error) return json({ error: 'query_failed', detail: error.message }, 500);
 
+  // Códigos de producto (catálogo)
+  const productIds = [...new Set((licenses ?? []).map((l) => l.product_id).filter(Boolean))];
+  const productCodes = new Map<string, string>();
+  if (productIds.length) {
+    const { data: prods } = await supabase.from('products').select('id, code').in('id', productIds);
+    for (const p of prods ?? []) productCodes.set(p.id, p.code);
+  }
+
+  // Dispositivos activos por licencia
+  const licenseIds = (licenses ?? []).map((l) => l.id);
+  const activeDevices = new Map<string, number>();
+  if (licenseIds.length) {
+    const { data: devs } = await supabase
+      .from('license_devices')
+      .select('license_id')
+      .in('license_id', licenseIds)
+      .eq('status', 'active');
+    for (const d of devs ?? []) {
+      activeDevices.set(d.license_id, (activeDevices.get(d.license_id) ?? 0) + 1);
+    }
+  }
+
   const now = Date.now();
   const normalize = (l: Record<string, unknown>) => {
     const expires = new Date(l.expires_at as string).getTime();
+    const pid = l.product_id as string | null;
     return {
       license_key: l.license_key,
-      product: l.product,
+      product: l.product_name ?? l.product,
+      product_code: pid ? productCodes.get(pid) ?? null : null,
       status: l.effective_status,
       valid: l.effective_status === 'active' || l.effective_status === 'expiring_soon',
       starts_at: l.starts_at,
@@ -126,6 +150,8 @@ Deno.serve(async (req) => {
       limits: {
         max_consultants: l.max_consultants ?? null,
         max_assets: l.max_assets ?? null,
+        max_devices: l.max_devices ?? 1,
+        devices_active: activeDevices.get(l.id as string) ?? 0,
       },
       amount: l.amount,
       currency: l.currency,

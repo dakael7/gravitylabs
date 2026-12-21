@@ -111,3 +111,26 @@ Como el proyecto está vacío, el primer admin se crea a mano:
   (bucket privado `firmas`); el certificado usa la firma del **aprobador**
   (`licenses.approved_by`) más su `job_title`.
 - En **Mi perfil** también se edita el cargo que aparece bajo la firma.
+
+## 9. Productos, dispositivos y heartbeat
+
+- **`products`**: catálogo de softwares licenciables (CRUD en `/admin/productos`,
+  solo admin escribe). Sembrado con `velvet-prices`. Cada licencia referencia
+  `product_id` y guarda `max_devices` (default 1, configurable por licencia).
+- **`license_devices`**: una fila por equipo activado. Reglas:
+  - La licencia solo se activa en su producto (`product_code` en la API).
+  - Máximo `max_devices` activos por licencia.
+  - Un `device_id` solo puede tener UNA licencia activa a la vez (índice único
+    parcial `license_devices_one_active_per_device`).
+- **Edge function `license-device`** (`POST /functions/v1/license-device`,
+  auth `x-api-key`):
+  - `activate` {license_key, device_id, device_name?, product_code?}
+  - `heartbeat` {license_key, device_id} → actualiza `last_seen_at` y devuelve
+    `action_hint: keep_running|deactivate` según el estado de la licencia.
+  - `deactivate` {license_key, device_id, reason?}
+  - `status` {license_key, device_id?} → licencia + dispositivos.
+- **Vista `v_devices`**: dispositivos con `connection` calculado
+  (`online`/`offline`/`inactive`) según `settings.heartbeat_offline_minutes`
+  (default 15). Panel: `/admin/dispositivos` y sección en el detalle de licencia.
+- `validate-license` ahora incluye `product_code`, `max_devices` y
+  `devices_active` en `limits`.

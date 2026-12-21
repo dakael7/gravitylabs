@@ -1,6 +1,6 @@
 import { createClient } from '@/app/lib/supabase/server';
 import { NuevaLicenciaForm } from './NuevaLicenciaForm';
-import type { Client, Operator } from '../../lib';
+import type { Client, Operator, Product } from '../../lib';
 
 
 export default async function NuevaLicenciaPage() {
@@ -9,12 +9,13 @@ export default async function NuevaLicenciaPage() {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const [{ data: clients }, { data: me }] = await Promise.all([
+  const [{ data: clients }, { data: products }, { data: me }] = await Promise.all([
     supabase
       .from('clients')
       .select('id, rif, name, legal_name')
       .eq('active', true)
       .order('name'),
+    supabase.from('products').select('*').eq('active', true).order('name'),
     user
       ? supabase.from('operators').select('role').eq('id', user.id).single()
       : Promise.resolve({ data: null }),
@@ -38,6 +39,7 @@ export default async function NuevaLicenciaPage() {
       </header>
       <NuevaLicenciaForm
         clients={(clients ?? []) as Pick<Client, 'id' | 'rif' | 'name' | 'legal_name'>[]}
+        products={(products ?? []) as Product[]}
         role={role}
       />
     </div>

@@ -24,6 +24,42 @@ export interface Operator {
   created_at: string;
 }
 
+export interface Product {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  version: string | null;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export type DeviceRecordStatus = 'active' | 'inactive';
+// Estado de conexión derivado del heartbeat
+export type DeviceConnection = 'online' | 'offline' | 'inactive';
+
+export interface LicenseDevice {
+  id: string;
+  license_id: string;
+  product_id: string;
+  device_id: string;
+  device_name: string | null;
+  status: DeviceRecordStatus;
+  activated_at: string;
+  last_seen_at: string | null;
+  deactivated_at: string | null;
+  deactivate_reason: string | null;
+  created_at: string;
+  updated_at: string;
+  // joins opcionales
+  license_key?: string;
+  client_name?: string;
+  client_rif?: string;
+  product_name?: string;
+  product_code?: string;
+}
+
 export interface Client {
   id: string;
   rif: string;
@@ -44,6 +80,9 @@ export interface License {
   license_key: string;
   client_id: string;
   product: string;
+  product_id?: string | null;
+  product_name?: string | null;
+  max_devices?: number;
   duration_days: number;
   starts_at: string;
   expires_at: string;
@@ -114,6 +153,8 @@ export const EVENT_LABELS: Record<string, string> = {
   issued: 'Emitida',
   renewed: 'Renovada',
   extended: 'Extendida',
+  device_activated: 'Dispositivo activado',
+  device_deactivated: 'Dispositivo desactivado',
   suspended: 'Suspendida',
   reactivated: 'Reactivada',
   revoked: 'Revocada',
