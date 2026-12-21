@@ -1,0 +1,109 @@
+import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import {
+  LayoutDashboard,
+  Users,
+  KeyRound,
+  Receipt,
+  ShieldCheck,
+  UserCog,
+  KeySquare,
+  type LucideIcon,
+} from 'lucide-react';
+import { createClient } from '@/app/lib/supabase/server';
+import { LogoutButton } from './components/LogoutButton';
+
+
+const NAV: { href: string; label: string; icon: LucideIcon; adminOnly?: boolean }[] = [
+  { href: '/admin', label: 'Panel', icon: LayoutDashboard },
+  { href: '/admin/clientes', label: 'Clientes', icon: Users },
+  { href: '/admin/licencias', label: 'Licencias', icon: KeyRound },
+  { href: '/admin/cobranza', label: 'Cobranza', icon: Receipt },
+  { href: '/admin/api-keys', label: 'API de validación', icon: KeySquare, adminOnly: true },
+  { href: '/admin/operadores', label: 'Operadores', icon: UserCog, adminOnly: true },
+  { href: '/admin/perfil', label: 'Mi perfil / 2FA', icon: ShieldCheck },
+];
+
+export default async function AdminLayout({ children }: { children: React.ReactNode }) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect('/login');
+
+  const { data: operator } = await supabase
+    .from('operators')
+    .select('full_name, email, role, active')
+    .eq('id', user.id)
+    .single();
+
+  if (!operator?.active) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-space px-4">
+        <div className="glass-card max-w-md p-8 text-center">
+          <h1 className="font-display text-xl font-bold text-bone">Cuenta no autorizada</h1>
+          <p className="mt-2 text-sm text-muted">
+            Tu usuario no está registrado como operador activo. Contacta a un administrador.
+          </p>
+          <div className="mt-4">
+            <LogoutButton />
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  const nav = NAV.filter((item) => !item.adminOnly || operator.role === 'admin');
+
+  return (
+    <div className="flex min-h-dvh bg-space">
+      <aside className="fixed inset-y-0 left-0 z-20 flex w-60 flex-col border-r border-space-border bg-space-deep/80 backdrop-blur-xl max-lg:hidden">
+        <div className="border-b border-space-border px-5 py-5">
+          <p className="overline">Gravity Labs</p>
+          <p className="font-display text-lg font-bold text-bone">Licencias VELVET</p>
+        </div>
+        <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+          {nav.map(({ href, label, icon: Icon }) => (
+            <Link
+              key={href}
+              href={href}
+              className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-muted transition-colors hover:bg-white/5 hover:text-bone"
+            >
+              <Icon size={18} strokeWidth={1.8} />
+              {label}
+            </Link>
+          ))}
+        </nav>
+        <div className="border-t border-space-border p-4">
+          <p className="truncate text-sm font-medium text-bone">
+            {operator.full_name || operator.email}
+          </p>
+          <p className="text-xs text-muted">
+            {operator.role === 'admin' ? 'Administrador' : 'Operador'}
+          </p>
+          <div className="mt-2">
+            <LogoutButton />
+          </div>
+        </div>
+      </aside>
+
+      {/* Nav móvil */}
+      <div className="fixed inset-x-0 top-0 z-30 flex gap-1 overflow-x-auto border-b border-space-border bg-space-deep/90 px-3 py-2 backdrop-blur-xl lg:hidden">
+        {nav.map(({ href, label, icon: Icon }) => (
+          <Link
+            key={href}
+            href={href}
+            className="flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs text-muted hover:bg-white/5 hover:text-bone"
+          >
+            <Icon size={14} /> {label}
+          </Link>
+        ))}
+        <LogoutButton />
+      </div>
+
+      <main className="flex-1 px-4 pb-16 pt-20 sm:px-8 lg:ml-60 lg:px-10 lg:pt-8">
+        <div className="mx-auto max-w-6xl">{children}</div>
+      </main>
+    </div>
+  );
+}

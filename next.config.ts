@@ -2,8 +2,12 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  // Cache Components desactivado: el panel /admin depende de cookies()
+  // por request (sesión Supabase) y el modo clásico de render dinámico
+  // es el patrón soportado para auth por request. La landing sigue
+  // generándose estática igual que antes.
+  cacheComponents: false,
+  partialPrefetching: false,
   turbopack: {
     rules: {
       "*.css": {

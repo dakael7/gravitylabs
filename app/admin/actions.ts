@@ -1,0 +1,629 @@
+'use server';
+
+import { createHash, randomInt } from 'crypto';
+import { createClient } from '@/app/lib/supabase/server';
+import { getSupabaseEnv, getSupabaseServiceKey } from '@/app/lib/supabase/env';
+import { createClient as createServiceClient } from '@supabase/supabase-js';
+import { revalidatePath } from 'next/cache';
+import type {
+  Client,
+  License,
+  LicenseEvent,
+  Operator,
+  OperatorRole,
+  PaymentCondition,
+} from './lib';
+
+// ---------------------------------------------------------------
+// Contexto del operador autenticado
+// ---------------------------------------------------------------
+
+async function requireOperator() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error('No autenticado');
+
+  const { data: operator, error } = await supabase
+    .from('operators')
+    .select('*')
+    .eq('id', user.id)
+    .single();
+  if (error || !operator?.active) throw new Error('Operador inactivo o no registrado');
+  return { supabase, user, operator: operator as Operator };
+}
+
+async function requireAdmin() {
+  const ctx = await requireOperator();
+  if (ctx.operator.role !== 'admin') throw new Error('Se requiere rol de administrador');
+  return ctx;
+}
+
+// Exige sesión con segundo factor verificado (AAL2) para acciones críticas.
+async function requireAal2(supabase: Awaited<ReturnType<typeof createClient>>) {
+  const { data, error } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+  if (error) throw new Error('No se pudo verificar el nivel de seguridad de la sesión');
+  if (data?.currentLevel !== 'aal2') {
+    throw new Error(
+      'Se requiere verificación TOTP (Authenticator). Completa el desafío de segundo factor e inténtalo de nuevo.',
+    );
+  }
+  return true;
+}
+
+async function logEvent(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  event: {
+    license_id?: string | null;
+    client_id?: string | null;
+    action:
+      | 'issued'
+      | 'renewed'
+      | 'extended'
+      | 'suspended'
+      | 'reactivated'
+      | 'revoked'
+      | 'payment_registered'
+      | 'edited'
+      | 'client_created'
+      | 'operator_created'
+      | 'api_key_created'
+      | 'api_key_revoked';
+    payload?: Record<string, unknown>;
+    totp?: boolean;
+    operatorId?: string;
+  },
+) {
+  const { error } = await supabase.from('license_events').insert({
+    license_id: event.license_id ?? null,
+    client_id: event.client_id ?? null,
+    operator_id: event.operatorId ?? null,
+    action: event.action,
+    payload: event.payload ?? {},
+    totp_verified: event.totp ?? false,
+  });
+  if (error) console.error('license_events insert failed', error);
+}
+
+function generateLicenseKey() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sin 0/O/1/I ambiguos
+  const seg = () =>
+    Array.from({ length: 4 }, () => alphabet[randomInt(alphabet.length)]).join('');
+  return `VLVT-${seg()}-${seg()}-${seg()}`;
+}
+
+function sha256(text: string) {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+// ---------------------------------------------------------------
+// CLIENTES
+// ---------------------------------------------------------------
+
+export interface ClientInput {
+  rif: string;
+  name: string;
+  legal_name?: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  fiscal_data?: Record<string, unknown>;
+  notes?: string;
+}
+
+export async function createClientRecord(input: ClientInput) {
+  const { supabase, operator } = await requireOperator();
+  const { data, error } = await supabase
+    .from('clients')
+    .insert({ ...input, created_by: operator.id })
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  await logEvent(supabase, {
+    client_id: data.id,
+    action: 'client_created',
+    payload: { rif: data.rif, name: data.name },
+    operatorId: operator.id,
+  });
+  revalidatePath('/admin/clientes');
+  return data as Client;
+}
+
+export async function updateClient(id: string, input: Partial<ClientInput> & { active?: boolean }) {
+  const { supabase } = await requireOperator();
+  const { data, error } = await supabase
+    .from('clients')
+    .update({ ...input, updated_at: new Date().toISOString() })
+    .eq('id', id)
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  revalidatePath('/admin/clientes');
+  revalidatePath(`/admin/clientes/${id}`);
+  return data as Client;
+}
+
+// ---------------------------------------------------------------
+// LICENCIAS
+// ---------------------------------------------------------------
+
+export interface IssueLicenseInput {
+  client_id?: string;
+  new_client?: ClientInput;
+  duration_days: number;
+  payment_condition: PaymentCondition;
+  amount?: number;
+  currency?: string;
+  credit_days?: number; // para condición crédito: plazo en días
+  payment_ref?: string;
+  attachment_path?: string;
+  max_consultants?: number | null;
+  max_assets?: number | null;
+  notes?: string;
+}
+
+async function resolveClientId(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  operatorId: string,
+  input: IssueLicenseInput,
+): Promise<string> {
+  if (input.client_id) return input.client_id;
+  if (!input.new_client) throw new Error('Selecciona o crea un cliente');
+  const { data, error } = await supabase
+    .from('clients')
+    .insert({ ...input.new_client, created_by: operatorId })
+    .select('id')
+    .single();
+  if (error) throw new Error(`Cliente: ${error.message}`);
+  await logEvent(supabase, {
+    client_id: data.id,
+    action: 'client_created',
+    payload: { rif: input.new_client.rif, name: input.new_client.name, via: 'issue_license' },
+    operatorId,
+  });
+  return data.id;
+}
+
+export async function issueLicense(input: IssueLicenseInput) {
+  const { supabase, operator } = await requireOperator();
+  const aal2 = await requireAal2(supabase);
+
+  if (!input.duration_days || input.duration_days <= 0) {
+    throw new Error('La duración debe ser mayor a 0 días');
+  }
+  if (input.payment_condition === 'credit' && (!input.credit_days || input.credit_days <= 0)) {
+    throw new Error('La condición de crédito requiere un plazo válido');
+  }
+
+  const clientId = await resolveClientId(supabase, operator.id, input);
+
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + input.duration_days * 86_400_000);
+  const paymentDueAt =
+    input.payment_condition === 'credit'
+      ? new Date(now.getTime() + (input.credit_days ?? 0) * 86_400_000)
+      : null;
+
+  const { data, error } = await supabase
+    .from('licenses')
+    .insert({
+      license_key: generateLicenseKey(),
+      client_id: clientId,
+      duration_days: input.duration_days,
+      starts_at: now.toISOString(),
+      expires_at: expiresAt.toISOString(),
+      payment_condition: input.payment_condition,
+      payment_status: input.payment_condition === 'cash' ? 'paid' : 'pending',
+      amount: input.amount ?? null,
+      currency: input.currency ?? 'USD',
+      payment_due_at: paymentDueAt?.toISOString() ?? null,
+      payment_ref: input.payment_ref ?? null,
+      attachment_path: input.attachment_path ?? null,
+      max_consultants: input.max_consultants ?? null,
+      max_assets: input.max_assets ?? null,
+      notes: input.notes ?? null,
+      created_by: operator.id,
+      approved_by: operator.id,
+    })
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+
+  await logEvent(supabase, {
+    license_id: data.id,
+    client_id: clientId,
+    action: 'issued',
+    payload: {
+      license_key: data.license_key,
+      duration_days: input.duration_days,
+      payment_condition: input.payment_condition,
+      payment_status: data.payment_status,
+      expires_at: data.expires_at,
+      amount: input.amount ?? null,
+      currency: input.currency ?? 'USD',
+    },
+    totp: aal2,
+    operatorId: operator.id,
+  });
+
+  revalidatePath('/admin/licencias');
+  revalidatePath('/admin');
+  return data as License;
+}
+
+export async function renewLicense(
+  licenseId: string,
+  input: { duration_days: number; payment_condition?: PaymentCondition; credit_days?: number; amount?: number; payment_ref?: string; notes?: string },
+) {
+  const { supabase, operator } = await requireOperator();
+  const aal2 = await requireAal2(supabase);
+
+  const { data: old, error: oldErr } = await supabase
+    .from('licenses')
+    .select('*')
+    .eq('id', licenseId)
+    .single();
+  if (oldErr || !old) throw new Error('Licencia no encontrada');
+  if (old.status === 'revoked') throw new Error('No se puede renovar una licencia revocada');
+  if (!input.duration_days || input.duration_days <= 0) {
+    throw new Error('La duración debe ser mayor a 0 días');
+  }
+
+  // La renovación arranca desde el fin de la vigencia actual si sigue activa;
+  // si ya venció, desde ahora.
+  const { data: settings } = await supabase
+    .from('settings')
+    .select('value')
+    .eq('key', 'renewal_extends_from_now')
+    .maybeSingle();
+  const fromNow = settings?.value === true || settings?.value === 'true';
+
+  const base = fromNow || new Date(old.expires_at) < new Date() ? new Date() : new Date(old.expires_at);
+  const expiresAt = new Date(base.getTime() + input.duration_days * 86_400_000);
+  const paymentCondition = input.payment_condition ?? old.payment_condition;
+  const now = new Date();
+
+  const { data, error } = await supabase
+    .from('licenses')
+    .insert({
+      license_key: generateLicenseKey(),
+      client_id: old.client_id,
+      product: old.product,
+      duration_days: input.duration_days,
+      starts_at: base.toISOString(),
+      expires_at: expiresAt.toISOString(),
+      payment_condition: paymentCondition,
+      payment_status: paymentCondition === 'cash' ? 'paid' : 'pending',
+      amount: input.amount ?? old.amount,
+      currency: old.currency,
+      payment_due_at:
+        paymentCondition === 'credit'
+          ? new Date(now.getTime() + (input.credit_days ?? 30) * 86_400_000).toISOString()
+          : null,
+      payment_ref: input.payment_ref ?? null,
+      max_consultants: old.max_consultants,
+      max_assets: old.max_assets,
+      notes: input.notes ?? `Renovación de ${old.license_key}`,
+      renewed_from_id: old.id,
+      created_by: operator.id,
+      approved_by: operator.id,
+    })
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+
+  // Si la licencia anterior aún estaba activa, se suspende para evitar duplicidad
+  if (new Date(old.expires_at) > now && old.status === 'active') {
+    await supabase.from('licenses').update({ status: 'suspended' }).eq('id', old.id);
+  }
+
+  await logEvent(supabase, {
+    license_id: data.id,
+    client_id: old.client_id,
+    action: 'renewed',
+    payload: {
+      renewed_from: old.license_key,
+      old_license_id: old.id,
+      duration_days: input.duration_days,
+      expires_at: data.expires_at,
+    },
+    totp: aal2,
+    operatorId: operator.id,
+  });
+  await logEvent(supabase, {
+    license_id: old.id,
+    client_id: old.client_id,
+    action: 'suspended',
+    payload: { reason: 'replaced_by_renewal', new_license_id: data.id },
+    operatorId: operator.id,
+  });
+
+  revalidatePath('/admin/licencias');
+  revalidatePath(`/admin/licencias/${licenseId}`);
+  revalidatePath(`/admin/licencias/${data.id}`);
+  return data as License;
+}
+
+export async function extendLicense(licenseId: string, extraDays: number, reason?: string) {
+  const { supabase, operator } = await requireOperator();
+  const aal2 = await requireAal2(supabase);
+  if (!extraDays || extraDays <= 0) throw new Error('Días de extensión inválidos');
+
+  const { data: old, error: oldErr } = await supabase
+    .from('licenses')
+    .select('*')
+    .eq('id', licenseId)
+    .single();
+  if (oldErr || !old) throw new Error('Licencia no encontrada');
+  if (old.status === 'revoked') throw new Error('No se puede extender una licencia revocada');
+
+  const base = new Date(old.expires_at) > new Date() ? new Date(old.expires_at) : new Date();
+  const newExpires = new Date(base.getTime() + extraDays * 86_400_000);
+
+  const { data, error } = await supabase
+    .from('licenses')
+    .update({ expires_at: newExpires.toISOString(), updated_at: new Date().toISOString() })
+    .eq('id', licenseId)
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+
+  await logEvent(supabase, {
+    license_id: licenseId,
+    client_id: old.client_id,
+    action: 'extended',
+    payload: { extra_days: extraDays, old_expires_at: old.expires_at, new_expires_at: data.expires_at, reason: reason ?? null },
+    totp: aal2,
+    operatorId: operator.id,
+  });
+  revalidatePath(`/admin/licencias/${licenseId}`);
+  revalidatePath('/admin/licencias');
+  return data as License;
+}
+
+export async function suspendLicense(licenseId: string, reason: string) {
+  const { supabase, operator } = await requireOperator();
+  const { data: old } = await supabase.from('licenses').select('*').eq('id', licenseId).single();
+  if (!old) throw new Error('Licencia no encontrada');
+
+  const { error } = await supabase
+    .from('licenses')
+    .update({ status: 'suspended', updated_at: new Date().toISOString() })
+    .eq('id', licenseId);
+  if (error) throw new Error(error.message);
+
+  await logEvent(supabase, {
+    license_id: licenseId,
+    client_id: old.client_id,
+    action: 'suspended',
+    payload: { reason },
+    operatorId: operator.id,
+  });
+  revalidatePath(`/admin/licencias/${licenseId}`);
+  revalidatePath('/admin/licencias');
+}
+
+export async function reactivateLicense(licenseId: string, reason?: string) {
+  const { supabase, operator } = await requireOperator();
+  const { data: old } = await supabase.from('licenses').select('*').eq('id', licenseId).single();
+  if (!old) throw new Error('Licencia no encontrada');
+
+  const { error } = await supabase
+    .from('licenses')
+    .update({ status: 'active', updated_at: new Date().toISOString() })
+    .eq('id', licenseId);
+  if (error) throw new Error(error.message);
+
+  await logEvent(supabase, {
+    license_id: licenseId,
+    client_id: old.client_id,
+    action: 'reactivated',
+    payload: { reason: reason ?? null },
+    operatorId: operator.id,
+  });
+  revalidatePath(`/admin/licencias/${licenseId}`);
+  revalidatePath('/admin/licencias');
+}
+
+export async function revokeLicense(licenseId: string, reason: string) {
+  const { supabase, operator } = await requireOperator();
+  const aal2 = await requireAal2(supabase);
+  if (!reason?.trim()) throw new Error('La revocación requiere un motivo');
+
+  const { data: old } = await supabase.from('licenses').select('*').eq('id', licenseId).single();
+  if (!old) throw new Error('Licencia no encontrada');
+
+  const { error } = await supabase
+    .from('licenses')
+    .update({
+      status: 'revoked',
+      revoked_by: operator.id,
+      revoke_reason: reason,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', licenseId);
+  if (error) throw new Error(error.message);
+
+  await logEvent(supabase, {
+    license_id: licenseId,
+    client_id: old.client_id,
+    action: 'revoked',
+    payload: { reason },
+    totp: aal2,
+    operatorId: operator.id,
+  });
+  revalidatePath(`/admin/licencias/${licenseId}`);
+  revalidatePath('/admin/licencias');
+}
+
+export async function registerPayment(
+  licenseId: string,
+  input: { amount?: number; payment_ref?: string; attachment_path?: string; notes?: string },
+) {
+  const { supabase, operator } = await requireOperator();
+  const { data: old } = await supabase.from('licenses').select('*').eq('id', licenseId).single();
+  if (!old) throw new Error('Licencia no encontrada');
+
+  const { error } = await supabase
+    .from('licenses')
+    .update({
+      payment_status: 'paid',
+      amount: input.amount ?? old.amount,
+      payment_ref: input.payment_ref ?? old.payment_ref,
+      attachment_path: input.attachment_path ?? old.attachment_path,
+      notes: input.notes ?? old.notes,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', licenseId);
+  if (error) throw new Error(error.message);
+
+  await logEvent(supabase, {
+    license_id: licenseId,
+    client_id: old.client_id,
+    action: 'payment_registered',
+    payload: { amount: input.amount ?? null, payment_ref: input.payment_ref ?? null },
+    operatorId: operator.id,
+  });
+  revalidatePath(`/admin/licencias/${licenseId}`);
+  revalidatePath('/admin/cobranza');
+  revalidatePath('/admin/licencias');
+}
+
+// Marca pagos vencidos (lo puede llamar cualquier operador desde cobranza)
+export async function markOverduePayments() {
+  const { supabase } = await requireOperator();
+  const now = new Date().toISOString();
+  const { error } = await supabase
+    .from('licenses')
+    .update({ payment_status: 'overdue', updated_at: now })
+    .eq('payment_status', 'pending')
+    .lt('payment_due_at', now);
+  if (error) throw new Error(error.message);
+  revalidatePath('/admin/cobranza');
+}
+
+// ---------------------------------------------------------------
+// OPERADORES (solo admin)
+// ---------------------------------------------------------------
+
+export async function updateOperator(
+  id: string,
+  input: { full_name?: string; role?: OperatorRole; active?: boolean },
+) {
+  const { supabase, operator } = await requireAdmin();
+  if (id === operator.id && input.active === false) {
+    throw new Error('No puedes desactivar tu propia cuenta');
+  }
+  const { error } = await supabase.from('operators').update(input).eq('id', id);
+  if (error) throw new Error(error.message);
+  revalidatePath('/admin/operadores');
+}
+
+// Invita un operador por email usando el admin API de Supabase Auth.
+export async function inviteOperator(email: string, fullName: string, role: OperatorRole = 'operator') {
+  await requireAdmin();
+  const { url } = getSupabaseEnv();
+  const service = createServiceClient(url, getSupabaseServiceKey(), {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const { data, error } = await service.auth.admin.inviteUserByEmail(email, {
+    data: { full_name: fullName },
+  });
+  if (error) throw new Error(error.message);
+
+  // El trigger on_auth_user_created crea la fila en operators;
+  // aquí ajustamos nombre y rol.
+  if (data.user) {
+    await service
+      .from('operators')
+      .update({ full_name: fullName, role })
+      .eq('id', data.user.id);
+  }
+  revalidatePath('/admin/operadores');
+  return { id: data.user?.id };
+}
+
+// ---------------------------------------------------------------
+// API KEYS (solo admin) — para la API de validación de VELVET
+// ---------------------------------------------------------------
+
+const API_KEY_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+function generateApiKey() {
+  const prefix = 'vlv';
+  const body = Array.from({ length: 40 }, () => API_KEY_ALPHABET[randomInt(API_KEY_ALPHABET.length)]).join('');
+  return `${prefix}_${body}`;
+}
+
+export async function createApiKey(name: string) {
+  const { supabase, operator } = await requireAdmin();
+  const plaintext = generateApiKey();
+  const prefix = plaintext.slice(0, 12);
+
+  const { error } = await supabase.from('api_keys').insert({
+    name,
+    key_prefix: prefix,
+    key_hash: sha256(plaintext),
+    created_by: operator.id,
+  });
+  if (error) throw new Error(error.message);
+
+  await logEvent(supabase, {
+    action: 'api_key_created',
+    payload: { name, key_prefix: prefix },
+    operatorId: operator.id,
+  });
+  revalidatePath('/admin/api-keys');
+  return { key: plaintext, prefix };
+}
+
+export async function revokeApiKey(id: string) {
+  const { supabase, operator } = await requireAdmin();
+  const { data: key } = await supabase.from('api_keys').select('name, key_prefix').eq('id', id).single();
+  const { error } = await supabase.from('api_keys').update({ active: false }).eq('id', id);
+  if (error) throw new Error(error.message);
+  await logEvent(supabase, {
+    action: 'api_key_revoked',
+    payload: { name: key?.name, key_prefix: key?.key_prefix },
+    operatorId: operator.id,
+  });
+  revalidatePath('/admin/api-keys');
+}
+
+// ---------------------------------------------------------------
+// SETTINGS (solo admin)
+// ---------------------------------------------------------------
+
+export async function updateSetting(key: string, value: unknown) {
+  await requireAdmin();
+  const { error } = await (await createClient())
+    .from('settings')
+    .upsert({ key, value, updated_at: new Date().toISOString() });
+  if (error) throw new Error(error.message);
+}
+
+// ---------------------------------------------------------------
+// LECTURAS auxiliares usadas por las páginas
+// ---------------------------------------------------------------
+
+export async function getCurrentOperator() {
+  const { supabase, user, operator } = await requireOperator();
+  return { supabase, user, operator };
+}
+
+export async function getLicenseEvents(licenseId: string): Promise<LicenseEvent[]> {
+  const { supabase } = await requireOperator();
+  const { data } = await supabase
+    .from('license_events')
+    .select('*, operators(full_name, email)')
+    .eq('license_id', licenseId)
+    .order('created_at', { ascending: false });
+  return (data ?? []).map((e: Record<string, unknown>) => ({
+    ...(e as unknown as LicenseEvent),
+    operator_name: (e.operators as { full_name?: string; email?: string } | null)?.full_name
+      ?? (e.operators as { email?: string } | null)?.email
+      ?? null,
+  }));
+}

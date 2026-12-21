@@ -39,3 +39,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Excepción: plantilla de variables de entorno (sin secretos)
+!.env.local.example
+
+# Supabase CLI temp
+supabase/.temp/

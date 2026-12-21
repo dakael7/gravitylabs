@@ -1,0 +1,144 @@
+// Tipos y helpers compartidos del panel admin de licencias.
+
+export type OperatorRole = 'admin' | 'operator';
+export type LicenseStatus = 'active' | 'suspended' | 'revoked';
+export type EffectiveStatus =
+  | 'active'
+  | 'expiring_soon'
+  | 'expired'
+  | 'suspended'
+  | 'revoked'
+  | 'pending_payment';
+export type PaymentCondition = 'cash' | 'credit';
+export type PaymentStatus = 'paid' | 'pending' | 'overdue';
+
+export interface Operator {
+  id: string;
+  email: string;
+  full_name: string;
+  role: OperatorRole;
+  active: boolean;
+  created_at: string;
+}
+
+export interface Client {
+  id: string;
+  rif: string;
+  name: string;
+  legal_name: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  fiscal_data: Record<string, unknown>;
+  notes: string | null;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface License {
+  id: string;
+  license_key: string;
+  client_id: string;
+  product: string;
+  duration_days: number;
+  starts_at: string;
+  expires_at: string;
+  payment_condition: PaymentCondition;
+  payment_status: PaymentStatus;
+  amount: number | null;
+  currency: string;
+  payment_due_at: string | null;
+  payment_ref: string | null;
+  attachment_path: string | null;
+  max_consultants: number | null;
+  max_assets: number | null;
+  notes: string | null;
+  status: LicenseStatus;
+  effective_status: EffectiveStatus;
+  days_remaining?: number | null;
+  client_rif?: string;
+  client_name?: string;
+  created_by_name?: string | null;
+  approved_by_name?: string | null;
+  renewed_from_id: string | null;
+  revoked_by: string | null;
+  revoke_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LicenseEvent {
+  id: string;
+  license_id: string | null;
+  client_id: string | null;
+  operator_id: string | null;
+  action: string;
+  payload: Record<string, unknown>;
+  totp_verified: boolean;
+  created_at: string;
+  operator_name?: string | null;
+}
+
+export const STATUS_LABELS: Record<EffectiveStatus, string> = {
+  active: 'Activa',
+  expiring_soon: 'Por vencer',
+  expired: 'Vencida',
+  suspended: 'Suspendida',
+  revoked: 'Revocada',
+  pending_payment: 'Pendiente de pago',
+};
+
+export const STATUS_STYLES: Record<EffectiveStatus, string> = {
+  active: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30',
+  expiring_soon: 'bg-amber-500/15 text-amber-300 border-amber-400/30',
+  expired: 'bg-red-500/15 text-red-300 border-red-400/30',
+  suspended: 'bg-orange-500/15 text-orange-300 border-orange-400/30',
+  revoked: 'bg-zinc-500/15 text-zinc-400 border-zinc-400/30',
+  pending_payment: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30',
+};
+
+export const EVENT_LABELS: Record<string, string> = {
+  issued: 'Emitida',
+  renewed: 'Renovada',
+  extended: 'Extendida',
+  suspended: 'Suspendida',
+  reactivated: 'Reactivada',
+  revoked: 'Revocada',
+  payment_registered: 'Pago registrado',
+  edited: 'Editada',
+  client_created: 'Cliente creado',
+  operator_created: 'Operador registrado',
+  api_key_created: 'API key creada',
+  api_key_revoked: 'API key revocada',
+};
+
+export function fmtDate(iso: string | null | undefined) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleDateString('es-VE', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+export function fmtDateTime(iso: string | null | undefined) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleString('es-VE', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function fmtMoney(amount: number | null, currency = 'USD') {
+  if (amount === null || amount === undefined) return '—';
+  return `${currency} ${amount.toLocaleString('es-VE', { minimumFractionDigits: 2 })}`;
+}
+
+export function daysUntil(iso: string | null | undefined) {
+  if (!iso) return null;
+  return Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
+}
