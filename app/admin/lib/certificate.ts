@@ -26,6 +26,21 @@ function fmtDate(iso: string | null | undefined, withTime = false) {
   });
 }
 
+function docStatusLabel(l: License) {
+  switch (l.effective_status) {
+    case 'revoked':
+      return 'REVOCADA';
+    case 'suspended':
+      return 'SUSPENDIDA';
+    case 'expired':
+      return 'VENCIDA';
+    case 'pending':
+      return 'PENDIENTE DE APROBACIÓN';
+    default:
+      return 'APROBADA Y EMITIDA';
+  }
+}
+
 function fingerprint(l: License) {
   return createHash('sha256')
     .update(`${l.license_key}|${l.client_rif}|${l.expires_at}|${l.client_id}`)
@@ -97,13 +112,14 @@ export function buildLicenseCertificate(
       ['Cliente', `${license.client_name ?? ''}  ·  RIF: ${license.client_rif ?? '—'}`],
       ['Producto', `${license.product} — VELVET Prices`],
       ['Condición de pago', license.payment_condition === 'cash' ? 'Contado' : 'Crédito'],
-      ['Estado del documento', license.status === 'pending' ? 'PENDIENTE DE APROBACIÓN' : 'APROBADA Y EMITIDA'],
+      ['Estado del documento', docStatusLabel(license)],
       ['Fecha de emisión', fmtDate(license.starts_at, true)],
       ['Vigencia', `${fmtDate(license.starts_at)}  →  ${fmtDate(license.expires_at)}`],
       ['Duración', `${license.duration_days} días`],
       ['Límites', `${license.max_consultants ?? 'Sin límite'} consultores · ${license.max_assets ?? 'Sin límite'} activos`],
     ];
     if (license.payment_due_at) rows.push(['Vencimiento del cobro', fmtDate(license.payment_due_at)]);
+    if (license.status === 'revoked' && license.revoke_reason) rows.push(['Motivo de revocación', license.revoke_reason]);
     if (license.amount !== null) rows.push(['Monto', `${license.currency} ${Number(license.amount).toLocaleString('es-VE', { minimumFractionDigits: 2 })}`]);
     if (license.renewed_from_id) rows.push(['Tipo', 'Renovación de licencia anterior']);
 
