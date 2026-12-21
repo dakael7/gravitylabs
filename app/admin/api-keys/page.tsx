@@ -14,7 +14,12 @@ interface ApiKeyRow {
 
 export default async function ApiKeysPage() {
   const supabase = await createClient();
-  const { data: me } = await supabase.from('operators').select('role').single();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const { data: me } = user
+    ? await supabase.from('operators').select('role').eq('id', user.id).single()
+    : { data: null };
   if (me?.role !== 'admin') {
     return (
       <div className="glass-card p-8 text-center text-sm text-muted">
