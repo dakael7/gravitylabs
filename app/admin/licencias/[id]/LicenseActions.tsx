@@ -4,30 +4,44 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient as createBrowserClient } from '@/app/lib/supabase/client';
 import {
+  approveLicense,
   extendLicense,
   reactivateLicense,
   registerPayment,
+  rejectLicense,
   renewLicense,
   revokeLicense,
   suspendLicense,
 } from '../../actions';
 import { ensureAal2 } from '../../components/totp';
 import { uploadComprobante } from '../../components/upload';
-import type { License } from '../../lib';
+import type { License, OperatorRole } from '../../lib';
 
 const inputCls =
   'w-full rounded-xl border border-space-border bg-space-deep px-3 py-2 text-sm text-bone outline-none focus:border-indigo-primary';
 const labelCls = 'flex flex-col gap-1 text-xs text-muted';
 
-type Action = 'renew' | 'extend' | 'suspend' | 'reactivate' | 'revoke' | 'payment' | null;
+type Action =
+  | 'approve'
+  | 'reject'
+  | 'renew'
+  | 'extend'
+  | 'suspend'
+  | 'reactivate'
+  | 'revoke'
+  | 'payment'
+  | null;
 
-export function LicenseActions({ license }: { license: License }) {
+export function LicenseActions({ license, role }: { license: License; role: OperatorRole }) {
   const router = useRouter();
   const [action, setAction] = useState<Action>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const canMutate = license.status !== 'revoked';
+  const isAdmin = role === 'admin';
+  const isPending = license.status === 'pending';
+  const canMutate = license.status !== 'revoked' && !isPending;
+  const canRegisterPayment = license.payment_status !== 'paid' && license.status !== 'revoked';
 
   function close() {
     setAction(null);
@@ -60,6 +74,12 @@ export function LicenseActions({ license }: { license: License }) {
         }
 
         switch (action) {
+          case 'approve':
+            await approveLicense(license.id);
+            break;
+          case 'reject':
+            await rejectLicense(license.id, String(fd.get('reason') ?? '').trim());
+            break;
           case 'renew':
             await renewLicense(license.id, {
               duration_days: Number(fd.get('duration_days')),
@@ -104,6 +124,8 @@ export function LicenseActions({ license }: { license: License }) {
   }
 
   const NEEDS_TOTP: Record<string, boolean> = {
+    approve: true,
+    reject: true,
     renew: true,
     extend: true,
     revoke: true,
@@ -113,6 +135,8 @@ export function LicenseActions({ license }: { license: License }) {
   };
 
   const TITLES: Record<string, string> = {
+    approve: 'Aprobar y emitir licencia',
+    reject: 'Rechazar solicitud',
     renew: 'Renovar licencia',
     extend: 'Extender vigencia',
     suspend: 'Suspender licencia',
@@ -123,7 +147,20 @@ export function LicenseActions({ license }: { license: License }) {
 
   return (
     <div className="glass-card flex flex-wrap items-center gap-2 p-4">
-      {canMutate && (
+      {isPending && isAdmin && (
+        <>
+          <button type="button" className="btn btn-primary !py-2 !text-xs" onClick={() => setAction('approve')}>
+            Aprobar y emitir
+          </button>
+          <button type="button" className="btn btn-secondary !py-2 !text-xs !text-red-300" onClick={() => setAction('reject')}>
+            Rechazar
+          </button>
+        </>
+      )}
+      {isPending && !isAdmin && (
+        <p className="text-sm text-muted">Enviada a aprobación. Un administrador debe aprobarla.</p>
+      )}
+      {canMutate && isAdmin && (
         <>
           <button type="button" className="btn btn-primary !py-2 !text-xs" onClick={() => setAction('renew')}>
             Renovar
@@ -141,23 +178,37 @@ export function LicenseActions({ license }: { license: License }) {
               Reactivar
             </button>
           )}
-          {license.payment_status !== 'paid' && (
-            <button type="button" className="btn btn-secondary !py-2 !text-xs" onClick={() => setAction('payment')}>
-              Registrar pago
-            </button>
-          )}
           <button type="button" className="btn btn-secondary !py-2 !text-xs !text-red-300" onClick={() => setAction('revoke')}>
             Revocar
           </button>
         </>
       )}
-      {!canMutate && <p className="text-sm text-muted">Licencia revocada: no admite más cambios.</p>}
+      {canRegisterPayment && (
+        <button type="button" className="btn btn-secondary !py-2 !text-xs" onClick={() => setAction('payment')}>
+          Registrar pago
+        </button>
+      )}
+      {!canMutate && !isPending && license.status === 'revoked' && (
+        <p className="text-sm text-muted">Licencia revocada: no admite más cambios.</p>
+      )}
 
       {action && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={close}>
           <div className="glass-card w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
             <h2 className="font-display text-lg font-bold text-bone">{TITLES[action]}</h2>
+            {action === 'approve' && (
+              <p className="mt-2 text-sm text-muted">
+                Al aprobar, la licencia queda <strong className="text-bone">emitida y vigente</strong>{' '}
+                y podrás descargar su constancia PDF firmada.
+              </p>
+            )}
             <form onSubmit={(e) => submit(e, NEEDS_TOTP[action] ?? false)} className="mt-4 space-y-3">
+              {action === 'reject' && (
+                <label className={labelCls}>
+                  Motivo del rechazo *
+                  <input name="reason" required className={inputCls} />
+                </label>
+              )}
               {action === 'renew' && (
                 <>
                   <label className={labelCls}>
@@ -183,6 +234,10 @@ export function LicenseActions({ license }: { license: License }) {
                     Referencia de pago
                     <input name="payment_ref" defaultValue={license.payment_ref ?? ''} className={inputCls} />
                   </label>
+                  <label className={labelCls}>
+                    Notas
+                    <input name="notes" className={inputCls} />
+                  </label>
                 </>
               )}
               {action === 'extend' && (
@@ -197,7 +252,7 @@ export function LicenseActions({ license }: { license: License }) {
                   </label>
                 </>
               )}
-              {(action === 'suspend' || action === 'reactivate' || action === 'revoke' || action === 'extend') && (
+              {(action === 'suspend' || action === 'reactivate' || action === 'revoke') && (
                 <label className={labelCls}>
                   Motivo {action === 'revoke' ? '*' : ''}
                   <input name="reason" required={action === 'revoke'} className={inputCls} />
@@ -223,12 +278,6 @@ export function LicenseActions({ license }: { license: License }) {
                   </label>
                 </>
               )}
-              {action === 'renew' && (
-                <label className={labelCls}>
-                  Notas
-                  <input name="notes" className={inputCls} />
-                </label>
-              )}
               {NEEDS_TOTP[action] && (
                 <label className={labelCls}>
                   Código TOTP (Authenticator) *
@@ -245,7 +294,7 @@ export function LicenseActions({ license }: { license: License }) {
               )}
               {error && <p className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p>}
               <div className="flex gap-2 pt-1">
-                <button type="submit" disabled={pending} className={`btn flex-1 ${action === 'revoke' ? '!bg-red-600' : 'btn-primary'}`}>
+                <button type="submit" disabled={pending} className={`btn flex-1 ${action === 'reject' || action === 'revoke' ? '!bg-red-600' : 'btn-primary'}`}>
                   {pending ? 'Procesando…' : 'Confirmar'}
                 </button>
                 <button type="button" onClick={close} className="btn btn-secondary">

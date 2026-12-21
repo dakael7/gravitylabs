@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { updateOperator } from '../actions';
-import type { Operator } from '../lib';
+import type { Operator, OperatorRole } from '../lib';
 
 export function OperadoresManager({ operator }: { operator: Operator }) {
   const router = useRouter();
@@ -27,11 +27,12 @@ export function OperadoresManager({ operator }: { operator: Operator }) {
       <select
         defaultValue={operator.role}
         disabled={pending}
-        onChange={(e) => run({ role: e.target.value as Operator['role'] })}
+        onChange={(e) => run({ role: e.target.value as OperatorRole })}
         className="rounded-lg border border-space-border bg-space-deep px-2 py-1 text-xs text-bone"
       >
-        <option value="operator">Operador</option>
-        <option value="admin">Admin</option>
+        <option value="analyst">Analista</option>
+        <option value="admin">Administrador</option>
+        <option value="operator">Operador (legado)</option>
       </select>
       <button
         type="button"

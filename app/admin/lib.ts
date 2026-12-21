@@ -1,14 +1,15 @@
 // Tipos y helpers compartidos del panel admin de licencias.
 
-export type OperatorRole = 'admin' | 'operator';
-export type LicenseStatus = 'active' | 'suspended' | 'revoked';
+export type OperatorRole = 'admin' | 'analyst' | 'operator'; // 'operator' = legado, equivale a analista
+export type LicenseStatus = 'active' | 'suspended' | 'revoked' | 'pending';
 export type EffectiveStatus =
   | 'active'
   | 'expiring_soon'
   | 'expired'
   | 'suspended'
   | 'revoked'
-  | 'pending_payment';
+  | 'pending_payment'
+  | 'pending';
 export type PaymentCondition = 'cash' | 'credit';
 export type PaymentStatus = 'paid' | 'pending' | 'overdue';
 
@@ -18,6 +19,8 @@ export interface Operator {
   full_name: string;
   role: OperatorRole;
   active: boolean;
+  signature_path?: string | null;
+  job_title?: string | null;
   created_at: string;
 }
 
@@ -62,6 +65,7 @@ export interface License {
   created_by_name?: string | null;
   approved_by_name?: string | null;
   renewed_from_id: string | null;
+  approved_by?: string | null;
   revoked_by: string | null;
   revoke_reason: string | null;
   created_at: string;
@@ -87,6 +91,7 @@ export const STATUS_LABELS: Record<EffectiveStatus, string> = {
   suspended: 'Suspendida',
   revoked: 'Revocada',
   pending_payment: 'Pendiente de pago',
+  pending: 'Pendiente de aprobación',
 };
 
 export const STATUS_STYLES: Record<EffectiveStatus, string> = {
@@ -96,6 +101,13 @@ export const STATUS_STYLES: Record<EffectiveStatus, string> = {
   suspended: 'bg-orange-500/15 text-orange-300 border-orange-400/30',
   revoked: 'bg-zinc-500/15 text-zinc-400 border-zinc-400/30',
   pending_payment: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30',
+  pending: 'bg-violet-500/15 text-violet-300 border-violet-400/30',
+};
+
+export const ROLE_LABELS: Record<OperatorRole, string> = {
+  admin: 'Administrador',
+  analyst: 'Analista',
+  operator: 'Operador (legado)',
 };
 
 export const EVENT_LABELS: Record<string, string> = {
@@ -107,6 +119,9 @@ export const EVENT_LABELS: Record<string, string> = {
   revoked: 'Revocada',
   payment_registered: 'Pago registrado',
   edited: 'Editada',
+  submitted: 'Enviada a aprobación',
+  approved: 'Aprobada',
+  rejected: 'Rechazada',
   client_created: 'Cliente creado',
   operator_created: 'Operador registrado',
   api_key_created: 'API key creada',

@@ -34,6 +34,7 @@ export default async function AdminDashboard() {
     { label: 'Licencias activas', value: countBy('active'), href: '/admin/licencias' },
     { label: 'Por vencer', value: countBy('expiring_soon'), href: '/admin/cobranza' },
     { label: 'Vencidas', value: countBy('expired'), href: '/admin/cobranza' },
+    { label: 'Pendientes de aprobación', value: countBy('pending'), href: '/admin/licencias?estado=pending' },
     { label: 'Pendientes de pago', value: countBy('pending_payment'), href: '/admin/cobranza' },
     { label: 'Suspendidas', value: countBy('suspended'), href: '/admin/licencias' },
   ];

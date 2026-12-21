@@ -7,7 +7,7 @@ import { createClient as createBrowserClient } from '@/app/lib/supabase/client';
 import { issueLicense, type IssueLicenseInput } from '../../actions';
 import { ensureAal2 } from '../../components/totp';
 import { uploadComprobante } from '../../components/upload';
-import type { Client } from '../../lib';
+import type { Client, OperatorRole } from '../../lib';
 
 const inputCls =
   'w-full rounded-xl border border-space-border bg-space-deep px-3 py-2 text-sm text-bone outline-none focus:border-indigo-primary';
@@ -15,12 +15,13 @@ const labelCls = 'flex flex-col gap-1 text-xs text-muted';
 
 type ClientLite = Pick<Client, 'id' | 'rif' | 'name' | 'legal_name'>;
 
-export function NuevaLicenciaForm({ clients }: { clients: ClientLite[] }) {
+export function NuevaLicenciaForm({ clients, role }: { clients: ClientLite[]; role: OperatorRole }) {
   const router = useRouter();
   const [clientMode, setClientMode] = useState<'existing' | 'new'>('existing');
   const [paymentCondition, setPaymentCondition] = useState<'cash' | 'credit'>('cash');
   const [error, setError] = useState<string | null>(null);
-  const [issued, setIssued] = useState<{ key: string; id: string } | null>(null);
+  const [issued, setIssued] = useState<{ key: string; id: string; pending: boolean } | null>(null);
+  const isAdmin = role === 'admin';
   const [copied, setCopied] = useState(false);
   const [pending, startTransition] = useTransition();
 
@@ -38,9 +39,11 @@ export function NuevaLicenciaForm({ clients }: { clients: ClientLite[] }) {
         } = await supabase.auth.getUser();
         if (!user) throw new Error('Sesión expirada');
 
-        const code = String(fd.get('totp_code') ?? '').trim();
-        const aal = await ensureAal2(supabase, code || undefined);
-        if (!aal.ok) throw new Error(aal.error);
+        if (isAdmin) {
+          const code = String(fd.get('totp_code') ?? '').trim();
+          const aal = await ensureAal2(supabase, code || undefined);
+          if (!aal.ok) throw new Error(aal.error);
+        }
 
         let attachmentPath: string | undefined;
         if (file && file.size > 0) {
@@ -75,7 +78,7 @@ export function NuevaLicenciaForm({ clients }: { clients: ClientLite[] }) {
         };
 
         const license = await issueLicense(input);
-        setIssued({ key: license.license_key, id: license.id });
+        setIssued({ key: license.license_key, id: license.id, pending: (license as { pendingApproval?: boolean }).pendingApproval === true });
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Error al emitir la licencia');
       }
@@ -86,10 +89,14 @@ export function NuevaLicenciaForm({ clients }: { clients: ClientLite[] }) {
     return (
       <div className="glass-card max-w-xl p-8 text-center">
         <Check className="mx-auto text-emerald-400" size={40} />
-        <h2 className="font-display mt-3 text-xl font-bold text-bone">Licencia emitida y firmada</h2>
+        <h2 className="font-display mt-3 text-xl font-bold text-bone">
+          {issued.pending ? 'Solicitud enviada a aprobación' : 'Licencia emitida y firmada'}
+        </h2>
         <p className="mt-1 font-mono text-lg text-cyan-accent">{issued.key}</p>
         <p className="mt-2 text-sm text-muted">
-          El operador y el timestamp quedaron registrados en la auditoría.
+          {issued.pending
+            ? 'Un administrador debe aprobarla con su código TOTP para emitirla y generar la constancia.'
+            : 'El operador y el timestamp quedaron registrados en la auditoría.'}
         </p>
         <div className="mt-5 flex justify-center gap-3">
           <button
@@ -237,7 +244,8 @@ export function NuevaLicenciaForm({ clients }: { clients: ClientLite[] }) {
         </div>
       </fieldset>
 
-      {/* Firma TOTP */}
+      {/* Firma TOTP (solo admin; analista envía a aprobación) */}
+      {isAdmin && (
       <fieldset className="rounded-xl border border-amber-400/20 bg-amber-500/5 p-4">
         <legend className="overline px-1" style={{ color: '#fbbf24' }}>Aprobación con 2FA</legend>
         <p className="mb-3 text-xs text-muted">
@@ -256,11 +264,12 @@ export function NuevaLicenciaForm({ clients }: { clients: ClientLite[] }) {
           />
         </label>
       </fieldset>
+      )}
 
       {error && <p className="rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</p>}
 
       <button type="submit" disabled={pending} className="btn btn-primary w-full">
-        {pending ? 'Emitiendo…' : 'Emitir y firmar licencia'}
+        {pending ? 'Procesando…' : isAdmin ? 'Emitir y firmar licencia' : 'Enviar a aprobación'}
       </button>
     </form>
   );

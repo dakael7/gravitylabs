@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/app/lib/supabase/server';
 import { LogoutButton } from './components/LogoutButton';
+import { ROLE_LABELS } from './lib';
 
 
 const NAV: { href: string; label: string; icon: LucideIcon; adminOnly?: boolean }[] = [
@@ -79,7 +80,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             {operator.full_name || operator.email}
           </p>
           <p className="text-xs text-muted">
-            {operator.role === 'admin' ? 'Administrador' : 'Operador'}
+            {ROLE_LABELS[operator.role as keyof typeof ROLE_LABELS] ?? operator.role}
           </p>
           <div className="mt-2">
             <LogoutButton />

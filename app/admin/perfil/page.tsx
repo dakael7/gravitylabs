@@ -1,6 +1,8 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/app/lib/supabase/server';
 import { TotpEnroll } from './TotpEnroll';
+import { FirmaForm } from './FirmaForm';
+import { ROLE_LABELS } from '../lib';
 
 
 export default async function PerfilPage() {
@@ -32,7 +34,7 @@ export default async function PerfilPage() {
         <dl className="space-y-2 text-sm">
           <div className="flex justify-between"><dt className="text-muted">Nombre</dt><dd className="text-bone">{operator?.full_name || '—'}</dd></div>
           <div className="flex justify-between"><dt className="text-muted">Email</dt><dd className="text-bone">{operator?.email ?? user.email}</dd></div>
-          <div className="flex justify-between"><dt className="text-muted">Rol</dt><dd className="text-bone">{operator?.role === 'admin' ? 'Administrador' : 'Operador'}</dd></div>
+          <div className="flex justify-between"><dt className="text-muted">Rol</dt><dd className="text-bone">{operator?.role ? (ROLE_LABELS[operator.role as keyof typeof ROLE_LABELS] ?? operator.role) : '—'}</dd></div>
           <div className="flex justify-between">
             <dt className="text-muted">Segundo factor</dt>
             <dd className={aal2 ? 'text-emerald-300' : 'text-amber-300'}>
@@ -43,6 +45,11 @@ export default async function PerfilPage() {
       </div>
 
       <TotpEnroll verifiedCount={verified.length} />
+
+      <FirmaForm
+        signaturePath={operator?.signature_path ?? null}
+        jobTitle={operator?.job_title ?? 'Administración de Licencias'}
+      />
     </div>
   );
 }

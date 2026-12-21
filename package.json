@@ -14,12 +14,14 @@
     "@vercel/analytics": "^2.0.1",
     "lucide-react": "^1.54.0",
     "next": "16.4.0",
+    "pdfkit": "^0.21.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
+    "@types/pdfkit": "^0.17.7",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

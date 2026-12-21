@@ -24,7 +24,7 @@ export function InviteForm() {
         await inviteOperator(
           String(fd.get('email')),
           String(fd.get('full_name')),
-          (fd.get('role') as 'admin' | 'operator') || 'operator',
+          (fd.get('role') as 'admin' | 'analyst') || 'analyst',
         );
         setMessage('Invitación enviada. El operador recibirá un email para definir su contraseña y luego podrá enrolar su TOTP.');
         setOpen(false);
@@ -53,8 +53,8 @@ export function InviteForm() {
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted">
             Rol
-            <select name="role" className={inputCls} defaultValue="operator">
-              <option value="operator">Operador</option>
+            <select name="role" className={inputCls} defaultValue="analyst">
+              <option value="analyst">Analista</option>
               <option value="admin">Administrador</option>
             </select>
           </label>

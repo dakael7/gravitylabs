@@ -89,3 +89,25 @@ Como el proyecto está vacío, el primer admin se crea a mano:
   `totp_verified`. La tabla es inmutable (trigger bloquea UPDATE/DELETE).
 - `license_key` formato `VLVT-XXXX-XXXX-XXXX`, única por licencia.
 - Comprobantes en bucket privado; descarga solo vía signed URL (5 min).
+
+## 7. Roles y aprobación de licencias
+
+- **admin**: puede hacer todo — emitir, aprobar, renovar, extender, suspender,
+  reactivar, revocar, registrar pagos, gestionar clientes/operadores/API keys.
+- **analyst**: registra clientes, pagos y envía licencias a aprobación; NO puede
+  activarlas, cambiar vigencias ni tocar estado/claves (guard `licenses_guard`
+  a nivel DB + `requireAdmin()` en las server actions).
+- Flujo analista → admin: la licencia queda `status='pending'` (efectivo
+  `pending` en `v_licenses`) hasta que un admin la aprueba con TOTP
+  (`approveLicense`) o la rechaza con motivo (`rejectLicense` → revocada).
+
+## 8. Constancia PDF firmada
+
+- Cada licencia aprobada puede descargar su constancia en
+  `/admin/licencias/[id]/certificado` (botón "Constancia PDF" en el detalle).
+- El PDF se genera con pdfkit: membrete Gravity Labs / VELVET Prices, datos de
+  la licencia, huella SHA-256 de verificación y bloque de firma.
+- La firma es el PNG cuadrado (1:1) que cada operador sube en **Mi perfil**
+  (bucket privado `firmas`); el certificado usa la firma del **aprobador**
+  (`licenses.approved_by`) más su `job_title`.
+- En **Mi perfil** también se edita el cargo que aparece bajo la firma.

@@ -13,6 +13,8 @@ import {
 } from '../../lib';
 import { LicenseActions } from './LicenseActions';
 import { ComprobanteLink } from './ComprobanteLink';
+import { CertificadoButton } from './CertificadoButton';
+import type { Operator } from '../../lib';
 
 
 export default async function LicenciaDetailPage({
@@ -26,6 +28,14 @@ export default async function LicenciaDetailPage({
   const { data: license } = await supabase.from('v_licenses').select('*').eq('id', id).single();
   if (!license) notFound();
   const l = license as License;
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const { data: me } = user
+    ? await supabase.from('operators').select('role').eq('id', user.id).single()
+    : { data: null };
+  const role = ((me as Pick<Operator, 'role'> | null)?.role ?? 'operator') as Operator['role'];
 
   const [{ data: renewed }, { data: renewsFrom }, events] = await Promise.all([
     supabase.from('licenses').select('license_key, id').eq('renewed_from_id', id),
@@ -56,7 +66,19 @@ export default async function LicenciaDetailPage({
         </span>
       </header>
 
-      <LicenseActions license={l} />
+      {l.status === 'pending' && (
+        <div className="rounded-xl border border-violet-400/30 bg-violet-500/10 px-4 py-3 text-sm text-violet-200">
+          Esta licencia fue enviada por un analista y está <strong>pendiente de aprobación</strong>.
+          Un administrador debe aprobarla (con su código TOTP) para emitirla y generar la constancia.
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <LicenseActions license={l} role={role} />
+        {l.approved_by && l.status !== 'pending' && (
+          <CertificadoButton licenseId={l.id} licenseKey={l.license_key} />
+        )}
+      </div>
 
       <section className="grid gap-4 sm:grid-cols-2">
         <div className="glass-card p-5">

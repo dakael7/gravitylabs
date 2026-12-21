@@ -1,6 +1,6 @@
 import { createClient } from '@/app/lib/supabase/server';
 import type { Operator } from '../lib';
-import { fmtDate } from '../lib';
+import { fmtDate, ROLE_LABELS } from '../lib';
 import { OperadoresManager } from './OperadoresManager';
 import { InviteForm } from './InviteForm';
 
@@ -48,7 +48,7 @@ export default async function OperadoresPage() {
               <tr key={o.id} className="border-b border-space-border/50 last:border-0">
                 <td className="px-4 py-3 font-medium text-bone">{o.full_name || '—'}</td>
                 <td className="px-4 py-3 text-muted">{o.email}</td>
-                <td className="px-4 py-3 text-muted">{o.role === 'admin' ? 'Admin' : 'Operador'}</td>
+                <td className="px-4 py-3 text-muted">{ROLE_LABELS[o.role] ?? o.role}</td>
                 <td className="px-4 py-3">
                   <span className={`rounded-full border px-2 py-0.5 text-xs ${o.active ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300' : 'border-zinc-400/30 bg-zinc-500/15 text-zinc-400'}`}>
                     {o.active ? 'Activo' : 'Inactivo'}

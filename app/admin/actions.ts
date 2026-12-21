@@ -69,7 +69,10 @@ async function logEvent(
       | 'client_created'
       | 'operator_created'
       | 'api_key_created'
-      | 'api_key_revoked';
+      | 'api_key_revoked'
+      | 'submitted'
+      | 'approved'
+      | 'rejected';
     payload?: Record<string, unknown>;
     totp?: boolean;
     operatorId?: string;
@@ -187,7 +190,9 @@ async function resolveClientId(
 
 export async function issueLicense(input: IssueLicenseInput) {
   const { supabase, operator } = await requireOperator();
-  const aal2 = await requireAal2(supabase);
+  const isAdmin = operator.role === 'admin';
+  // Los analistas envían a aprobación; el admin emite y firma directamente (AAL2).
+  const aal2 = isAdmin ? await requireAal2(supabase) : false;
 
   if (!input.duration_days || input.duration_days <= 0) {
     throw new Error('La duración debe ser mayor a 0 días');
@@ -223,8 +228,9 @@ export async function issueLicense(input: IssueLicenseInput) {
       max_consultants: input.max_consultants ?? null,
       max_assets: input.max_assets ?? null,
       notes: input.notes ?? null,
+      status: isAdmin ? 'active' : 'pending',
       created_by: operator.id,
-      approved_by: operator.id,
+      approved_by: isAdmin ? operator.id : null,
     })
     .select()
     .single();
@@ -233,7 +239,7 @@ export async function issueLicense(input: IssueLicenseInput) {
   await logEvent(supabase, {
     license_id: data.id,
     client_id: clientId,
-    action: 'issued',
+    action: isAdmin ? 'issued' : 'submitted',
     payload: {
       license_key: data.license_key,
       duration_days: input.duration_days,
@@ -242,6 +248,7 @@ export async function issueLicense(input: IssueLicenseInput) {
       expires_at: data.expires_at,
       amount: input.amount ?? null,
       currency: input.currency ?? 'USD',
+      submitted_by_role: operator.role,
     },
     totp: aal2,
     operatorId: operator.id,
@@ -249,14 +256,82 @@ export async function issueLicense(input: IssueLicenseInput) {
 
   revalidatePath('/admin/licencias');
   revalidatePath('/admin');
+  return { ...data, pendingApproval: !isAdmin } as License & { pendingApproval: boolean };
+}
+
+// Aprueba una licencia pendiente (solo admin, exige AAL2).
+export async function approveLicense(licenseId: string) {
+  const { supabase, operator } = await requireAdmin();
+  const aal2 = await requireAal2(supabase);
+
+  const { data: old } = await supabase.from('licenses').select('*').eq('id', licenseId).single();
+  if (!old) throw new Error('Licencia no encontrada');
+  if (old.status !== 'pending') throw new Error('Solo se pueden aprobar licencias pendientes');
+
+  const { data, error } = await supabase
+    .from('licenses')
+    .update({
+      status: 'active',
+      approved_by: operator.id,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', licenseId)
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+
+  await logEvent(supabase, {
+    license_id: licenseId,
+    client_id: old.client_id,
+    action: 'approved',
+    payload: { license_key: old.license_key, approved_from: 'pending' },
+    totp: aal2,
+    operatorId: operator.id,
+  });
+  revalidatePath(`/admin/licencias/${licenseId}`);
+  revalidatePath('/admin/licencias');
+  revalidatePath('/admin');
   return data as License;
+}
+
+// Rechaza una solicitud pendiente: queda revocada con motivo.
+export async function rejectLicense(licenseId: string, reason: string) {
+  const { supabase, operator } = await requireAdmin();
+  const aal2 = await requireAal2(supabase);
+  if (!reason?.trim()) throw new Error('El rechazo requiere un motivo');
+
+  const { data: old } = await supabase.from('licenses').select('*').eq('id', licenseId).single();
+  if (!old) throw new Error('Licencia no encontrada');
+  if (old.status !== 'pending') throw new Error('Solo se pueden rechazar licencias pendientes');
+
+  const { error } = await supabase
+    .from('licenses')
+    .update({
+      status: 'revoked',
+      revoked_by: operator.id,
+      revoke_reason: `Solicitud rechazada: ${reason}`,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', licenseId);
+  if (error) throw new Error(error.message);
+
+  await logEvent(supabase, {
+    license_id: licenseId,
+    client_id: old.client_id,
+    action: 'rejected',
+    payload: { license_key: old.license_key, reason },
+    totp: aal2,
+    operatorId: operator.id,
+  });
+  revalidatePath(`/admin/licencias/${licenseId}`);
+  revalidatePath('/admin/licencias');
 }
 
 export async function renewLicense(
   licenseId: string,
   input: { duration_days: number; payment_condition?: PaymentCondition; credit_days?: number; amount?: number; payment_ref?: string; notes?: string },
 ) {
-  const { supabase, operator } = await requireOperator();
+  const { supabase, operator } = await requireAdmin();
   const aal2 = await requireAal2(supabase);
 
   const { data: old, error: oldErr } = await supabase
@@ -346,7 +421,7 @@ export async function renewLicense(
 }
 
 export async function extendLicense(licenseId: string, extraDays: number, reason?: string) {
-  const { supabase, operator } = await requireOperator();
+  const { supabase, operator } = await requireAdmin();
   const aal2 = await requireAal2(supabase);
   if (!extraDays || extraDays <= 0) throw new Error('Días de extensión inválidos');
 
@@ -383,7 +458,7 @@ export async function extendLicense(licenseId: string, extraDays: number, reason
 }
 
 export async function suspendLicense(licenseId: string, reason: string) {
-  const { supabase, operator } = await requireOperator();
+  const { supabase, operator } = await requireAdmin();
   const { data: old } = await supabase.from('licenses').select('*').eq('id', licenseId).single();
   if (!old) throw new Error('Licencia no encontrada');
 
@@ -405,7 +480,7 @@ export async function suspendLicense(licenseId: string, reason: string) {
 }
 
 export async function reactivateLicense(licenseId: string, reason?: string) {
-  const { supabase, operator } = await requireOperator();
+  const { supabase, operator } = await requireAdmin();
   const { data: old } = await supabase.from('licenses').select('*').eq('id', licenseId).single();
   if (!old) throw new Error('Licencia no encontrada');
 
@@ -427,7 +502,7 @@ export async function reactivateLicense(licenseId: string, reason?: string) {
 }
 
 export async function revokeLicense(licenseId: string, reason: string) {
-  const { supabase, operator } = await requireOperator();
+  const { supabase, operator } = await requireAdmin();
   const aal2 = await requireAal2(supabase);
   if (!reason?.trim()) throw new Error('La revocación requiere un motivo');
 
@@ -521,7 +596,7 @@ export async function updateOperator(
 }
 
 // Invita un operador por email usando el admin API de Supabase Auth.
-export async function inviteOperator(email: string, fullName: string, role: OperatorRole = 'operator') {
+export async function inviteOperator(email: string, fullName: string, role: OperatorRole = 'analyst') {
   await requireAdmin();
   const { url } = getSupabaseEnv();
   const service = createServiceClient(url, getSupabaseServiceKey(), {
@@ -602,6 +677,20 @@ export async function updateSetting(key: string, value: unknown) {
     .from('settings')
     .upsert({ key, value, updated_at: new Date().toISOString() });
   if (error) throw new Error(error.message);
+}
+
+// Perfil propio: firma digital y cargo (los usa el certificado PDF)
+export async function updateMyProfile(input: { signature_path?: string | null; job_title?: string }) {
+  const { supabase, operator } = await requireOperator();
+  const { error } = await supabase
+    .from('operators')
+    .update({
+      signature_path: input.signature_path ?? operator.signature_path ?? null,
+      job_title: input.job_title?.trim() || operator.job_title || 'Analista de Licencias',
+    })
+    .eq('id', operator.id);
+  if (error) throw new Error(error.message);
+  revalidatePath('/admin/perfil');
 }
 
 // ---------------------------------------------------------------

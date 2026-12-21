@@ -12,6 +12,7 @@ import {
 
 const FILTERS: { value: string; label: string }[] = [
   { value: '', label: 'Todas' },
+  { value: 'pending', label: 'Pendientes de aprobación' },
   { value: 'active', label: 'Activas' },
   { value: 'expiring_soon', label: 'Por vencer' },
   { value: 'expired', label: 'Vencidas' },
