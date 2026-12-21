@@ -47,7 +47,16 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     }
   }
 
-  const pdf = await buildLicenseCertificate(l, certOperator);
+  let pdf: Buffer;
+  try {
+    pdf = await buildLicenseCertificate(l, certOperator);
+  } catch (err) {
+    console.error('certificate generation failed', err);
+    return new Response(
+      `Error generando el certificado: ${err instanceof Error ? err.message : 'desconocido'}`,
+      { status: 500 },
+    );
+  }
   const filename = `constancia-${l.license_key}.pdf`;
 
   return new Response(new Uint8Array(pdf), {
