@@ -363,7 +363,6 @@ export async function renewLicense(
     .eq('id', licenseId)
     .single();
   if (oldErr || !old) throw new Error('Licencia no encontrada');
-  if (old.status === 'revoked') throw new Error('No se puede renovar una licencia revocada');
   if (!input.duration_days || input.duration_days <= 0) {
     throw new Error('La duración debe ser mayor a 0 días');
   }
@@ -506,12 +505,18 @@ export async function suspendLicense(licenseId: string, reason: string) {
 
 export async function reactivateLicense(licenseId: string, reason?: string) {
   const { supabase, operator } = await requireAdmin();
+  const aal2 = await requireAal2(supabase);
   const { data: old } = await supabase.from('licenses').select('*').eq('id', licenseId).single();
   if (!old) throw new Error('Licencia no encontrada');
 
   const { error } = await supabase
     .from('licenses')
-    .update({ status: 'active', updated_at: new Date().toISOString() })
+    .update({
+      status: 'active',
+      revoked_by: null,
+      revoke_reason: null,
+      updated_at: new Date().toISOString(),
+    })
     .eq('id', licenseId);
   if (error) throw new Error(error.message);
 
@@ -519,7 +524,8 @@ export async function reactivateLicense(licenseId: string, reason?: string) {
     license_id: licenseId,
     client_id: old.client_id,
     action: 'reactivated',
-    payload: { reason: reason ?? null },
+    payload: { reason: reason ?? null, was_revoked: old.status === 'revoked' },
+    totp: aal2,
     operatorId: operator.id,
   });
   revalidatePath(`/admin/licencias/${licenseId}`);

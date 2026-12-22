@@ -130,7 +130,7 @@ export function LicenseActions({ license, role }: { license: License; role: Oper
     extend: true,
     revoke: true,
     suspend: false,
-    reactivate: false,
+    reactivate: true,
     payment: false,
   };
 
@@ -188,8 +188,18 @@ export function LicenseActions({ license, role }: { license: License; role: Oper
           Registrar pago
         </button>
       )}
-      {!canMutate && !isPending && license.status === 'revoked' && (
-        <p className="text-sm text-muted">Licencia revocada: no admite más cambios.</p>
+      {license.status === 'revoked' && isAdmin && (
+        <>
+          <button type="button" className="btn btn-primary !py-2 !text-xs" onClick={() => setAction('renew')}>
+            Renovar
+          </button>
+          <button type="button" className="btn btn-secondary !py-2 !text-xs" onClick={() => setAction('reactivate')}>
+            Reactivar
+          </button>
+        </>
+      )}
+      {license.status === 'revoked' && !isAdmin && (
+        <p className="text-sm text-muted">Licencia revocada: un administrador puede renovarla o reactivarla.</p>
       )}
 
       {action && (
