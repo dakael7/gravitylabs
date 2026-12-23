@@ -149,6 +149,105 @@ export const ROLE_LABELS: Record<OperatorRole, string> = {
   operator: 'Operador (legado)',
 };
 
+// ---------------------------------------------------------------
+// COTIZACIONES
+// ---------------------------------------------------------------
+export type QuoteStatus = 'draft' | 'sent' | 'won' | 'lost';
+export type QuoteEffectiveStatus =
+  | 'draft'
+  | 'sent'
+  | 'expiring_soon'
+  | 'expired'
+  | 'won'
+  | 'lost';
+
+export interface Quote {
+  id: string;
+  quote_number: string;
+  client_id: string | null;
+  prospect_name: string | null;
+  prospect_rif: string | null;
+  prospect_email: string | null;
+  prospect_phone: string | null;
+  status: QuoteStatus;
+  currency: string;
+  tax_rate: number;
+  validity_days: number;
+  issued_at: string;
+  valid_until: string;
+  subtotal: number;
+  tax_amount: number;
+  total: number;
+  notes: string | null;
+  internal_notes: string | null;
+  created_by: string | null;
+  sent_at: string | null;
+  sent_by: string | null;
+  closed_by: string | null;
+  closed_at: string | null;
+  close_reason: string | null;
+  invoice_id: string | null;
+  created_at: string;
+  updated_at: string;
+  // joins de v_quotes
+  client_name?: string | null;
+  client_rif?: string | null;
+  client_legal_name?: string | null;
+  created_by_name?: string | null;
+  sent_by_name?: string | null;
+  closed_by_name?: string | null;
+  effective_status?: QuoteEffectiveStatus;
+  days_to_expiry?: number;
+}
+
+export interface QuoteItem {
+  id: string;
+  quote_id: string;
+  product_id: string | null;
+  description: string;
+  quantity: number;
+  unit_price: number;
+  sort_order: number;
+  created_at: string;
+  product_name?: string | null;
+}
+
+export interface QuoteEvent {
+  id: string;
+  quote_id: string | null;
+  operator_id: string | null;
+  action: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+  operator_name?: string | null;
+}
+
+export const QUOTE_STATUS_LABELS: Record<QuoteEffectiveStatus, string> = {
+  draft: 'Borrador',
+  sent: 'Enviada',
+  expiring_soon: 'Por vencer',
+  expired: 'Vencida',
+  won: 'Ganada',
+  lost: 'Perdida',
+};
+
+export const QUOTE_STATUS_STYLES: Record<QuoteEffectiveStatus, string> = {
+  draft: 'bg-zinc-500/15 text-zinc-300 border-zinc-400/30',
+  sent: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30',
+  expiring_soon: 'bg-amber-500/15 text-amber-300 border-amber-400/30',
+  expired: 'bg-red-500/15 text-red-300 border-red-400/30',
+  won: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30',
+  lost: 'bg-zinc-500/15 text-zinc-400 border-zinc-400/30',
+};
+
+export const QUOTE_EVENT_LABELS: Record<string, string> = {
+  created: 'Creada',
+  sent: 'Enviada al cliente',
+  won: 'Ganada / Cerrada',
+  lost: 'Perdida',
+  edited: 'Editada',
+};
+
 export const EVENT_LABELS: Record<string, string> = {
   issued: 'Emitida',
   renewed: 'Renovada',

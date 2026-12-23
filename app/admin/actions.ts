@@ -13,6 +13,9 @@ import type {
   Operator,
   OperatorRole,
   PaymentCondition,
+  Quote,
+  QuoteEvent,
+  QuoteItem,
 } from './lib';
 
 // ---------------------------------------------------------------
@@ -833,6 +836,303 @@ export async function getLicenseEvents(licenseId: string): Promise<LicenseEvent[
     .order('created_at', { ascending: false });
   return (data ?? []).map((e: Record<string, unknown>) => ({
     ...(e as unknown as LicenseEvent),
+    operator_name: (e.operators as { full_name?: string; email?: string } | null)?.full_name
+      ?? (e.operators as { email?: string } | null)?.email
+      ?? null,
+  }));
+}
+
+// ---------------------------------------------------------------
+// COTIZACIONES
+// ---------------------------------------------------------------
+
+export interface QuoteItemInput {
+  product_id?: string | null;
+  description: string;
+  quantity: number;
+  unit_price: number;
+}
+
+export interface QuoteInput {
+  client_id?: string | null;
+  prospect_name?: string;
+  prospect_rif?: string;
+  prospect_email?: string;
+  prospect_phone?: string;
+  validity_days: number;
+  currency?: string;
+  tax_rate?: number;
+  notes?: string;
+  internal_notes?: string;
+  items: QuoteItemInput[];
+}
+
+function computeQuoteTotals(items: QuoteItemInput[], taxRate: number) {
+  const subtotal = items.reduce((a, i) => a + i.quantity * i.unit_price, 0);
+  const tax = (subtotal * taxRate) / 100;
+  return {
+    subtotal: Math.round(subtotal * 100) / 100,
+    tax_amount: Math.round(tax * 100) / 100,
+    total: Math.round((subtotal + tax) * 100) / 100,
+  };
+}
+
+function validateQuoteInput(input: QuoteInput) {
+  if (!input.validity_days || input.validity_days <= 0) {
+    throw new Error('La validez debe ser mayor a 0 días');
+  }
+  if (!input.client_id && !input.prospect_name?.trim()) {
+    throw new Error('Selecciona un cliente o escribe el nombre del prospecto');
+  }
+  const items = (input.items ?? []).filter(
+    (i) => i.description?.trim() && i.quantity > 0 && i.unit_price >= 0,
+  );
+  if (items.length === 0) throw new Error('Agrega al menos una línea a la cotización');
+  return items;
+}
+
+async function insertQuoteItems(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  quoteId: string,
+  items: QuoteItemInput[],
+) {
+  const { error } = await supabase.from('quote_items').insert(
+    items.map((i, idx) => ({
+      quote_id: quoteId,
+      product_id: i.product_id || null,
+      description: i.description.trim(),
+      quantity: i.quantity,
+      unit_price: i.unit_price,
+      sort_order: idx,
+    })),
+  );
+  if (error) throw new Error(`Líneas de cotización: ${error.message}`);
+}
+
+export async function createQuote(input: QuoteInput) {
+  const { supabase, operator } = await requireOperator();
+  const items = validateQuoteInput(input);
+  const taxRate = input.tax_rate ?? 16;
+  const totals = computeQuoteTotals(items, taxRate);
+  const now = new Date();
+
+  const { data, error } = await supabase
+    .from('quotes')
+    .insert({
+      client_id: input.client_id || null,
+      prospect_name: input.prospect_name?.trim() || null,
+      prospect_rif: input.prospect_rif?.trim() || null,
+      prospect_email: input.prospect_email?.trim() || null,
+      prospect_phone: input.prospect_phone?.trim() || null,
+      validity_days: input.validity_days,
+      currency: (input.currency ?? 'USD').toUpperCase(),
+      tax_rate: taxRate,
+      issued_at: now.toISOString(),
+      valid_until: new Date(now.getTime() + input.validity_days * 86_400_000).toISOString(),
+      ...totals,
+      notes: input.notes?.trim() || null,
+      internal_notes: input.internal_notes?.trim() || null,
+      created_by: operator.id,
+    })
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+
+  await insertQuoteItems(supabase, data.id, items);
+  await logQuoteEvent(supabase, data.id, operator.id, 'created', {
+    quote_number: data.quote_number,
+    total: data.total,
+    items: items.length,
+  });
+  revalidatePath('/admin/cotizaciones');
+  return data as Quote;
+}
+
+export async function updateQuote(id: string, input: QuoteInput) {
+  const { supabase, operator } = await requireOperator();
+  const items = validateQuoteInput(input);
+  const taxRate = input.tax_rate ?? 16;
+  const totals = computeQuoteTotals(items, taxRate);
+
+  const { data: old } = await supabase.from('quotes').select('*').eq('id', id).single();
+  if (!old) throw new Error('Cotización no encontrada');
+  if (old.status === 'won' || old.status === 'lost') {
+    throw new Error('Una cotización cerrada no se puede editar');
+  }
+
+  const now = new Date();
+  const { data, error } = await supabase
+    .from('quotes')
+    .update({
+      client_id: input.client_id || null,
+      prospect_name: input.prospect_name?.trim() || null,
+      prospect_rif: input.prospect_rif?.trim() || null,
+      prospect_email: input.prospect_email?.trim() || null,
+      prospect_phone: input.prospect_phone?.trim() || null,
+      validity_days: input.validity_days,
+      currency: (input.currency ?? 'USD').toUpperCase(),
+      tax_rate: taxRate,
+      valid_until: new Date(now.getTime() + input.validity_days * 86_400_000).toISOString(),
+      ...totals,
+      notes: input.notes?.trim() || null,
+      internal_notes: input.internal_notes?.trim() || null,
+      updated_at: now.toISOString(),
+    })
+    .eq('id', id)
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+
+  await supabase.from('quote_items').delete().eq('quote_id', id);
+  await insertQuoteItems(supabase, id, items);
+  await logQuoteEvent(supabase, id, operator.id, 'edited', {
+    quote_number: old.quote_number,
+    total: data.total,
+    items: items.length,
+  });
+  revalidatePath('/admin/cotizaciones');
+  revalidatePath(`/admin/cotizaciones/${id}`);
+  return data as Quote;
+}
+
+export async function sendQuote(id: string) {
+  const { supabase, operator } = await requireOperator();
+  const { data: old } = await supabase.from('quotes').select('*').eq('id', id).single();
+  if (!old) throw new Error('Cotización no encontrada');
+  if (old.status !== 'draft') throw new Error('Solo se pueden enviar borradores');
+
+  const now = new Date().toISOString();
+  const { error } = await supabase
+    .from('quotes')
+    .update({ status: 'sent', sent_at: now, sent_by: operator.id, updated_at: now })
+    .eq('id', id);
+  if (error) throw new Error(error.message);
+
+  await logQuoteEvent(supabase, id, operator.id, 'sent', { quote_number: old.quote_number });
+  revalidatePath('/admin/cotizaciones');
+  revalidatePath(`/admin/cotizaciones/${id}`);
+}
+
+export async function winQuote(id: string, reason?: string) {
+  const { supabase, operator } = await requireAdmin();
+  const aal2 = await requireAal2(supabase);
+  const { data: old } = await supabase.from('quotes').select('*').eq('id', id).single();
+  if (!old) throw new Error('Cotización no encontrada');
+  if (old.status === 'won' || old.status === 'lost') throw new Error('La cotización ya está cerrada');
+
+  const now = new Date().toISOString();
+  const { error } = await supabase
+    .from('quotes')
+    .update({
+      status: 'won',
+      closed_by: operator.id,
+      closed_at: now,
+      close_reason: reason?.trim() || null,
+      updated_at: now,
+    })
+    .eq('id', id);
+  if (error) throw new Error(error.message);
+
+  await logQuoteEvent(supabase, id, operator.id, 'won', {
+    quote_number: old.quote_number,
+    total: old.total,
+    reason: reason ?? null,
+  });
+  revalidatePath('/admin/cotizaciones');
+  revalidatePath(`/admin/cotizaciones/${id}`);
+  return { totp: aal2 };
+}
+
+export async function loseQuote(id: string, reason: string) {
+  const { supabase, operator } = await requireAdmin();
+  const aal2 = await requireAal2(supabase);
+  if (!reason?.trim()) throw new Error('Indica el motivo de la pérdida');
+  const { data: old } = await supabase.from('quotes').select('*').eq('id', id).single();
+  if (!old) throw new Error('Cotización no encontrada');
+  if (old.status === 'won' || old.status === 'lost') throw new Error('La cotización ya está cerrada');
+
+  const now = new Date().toISOString();
+  const { error } = await supabase
+    .from('quotes')
+    .update({
+      status: 'lost',
+      closed_by: operator.id,
+      closed_at: now,
+      close_reason: reason.trim(),
+      updated_at: now,
+    })
+    .eq('id', id);
+  if (error) throw new Error(error.message);
+
+  await logQuoteEvent(supabase, id, operator.id, 'lost', {
+    quote_number: old.quote_number,
+    reason: reason.trim(),
+  });
+  revalidatePath('/admin/cotizaciones');
+  revalidatePath(`/admin/cotizaciones/${id}`);
+  return { totp: aal2 };
+}
+
+export async function deleteQuote(id: string) {
+  const { supabase, operator } = await requireOperator();
+  const { data: old } = await supabase.from('quotes').select('*').eq('id', id).single();
+  if (!old) throw new Error('Cotización no encontrada');
+  if (old.status !== 'draft') throw new Error('Solo se pueden eliminar borradores');
+
+  const { error } = await supabase.from('quotes').delete().eq('id', id);
+  if (error) throw new Error(error.message);
+  await logQuoteEvent(supabase, null, operator.id, 'edited', {
+    quote_number: old.quote_number,
+    deleted_draft: true,
+  });
+  revalidatePath('/admin/cotizaciones');
+}
+
+async function logQuoteEvent(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  quoteId: string | null,
+  operatorId: string,
+  action: 'created' | 'sent' | 'won' | 'lost' | 'edited',
+  payload: Record<string, unknown>,
+) {
+  const { error } = await supabase.from('quote_events').insert({
+    quote_id: quoteId,
+    operator_id: operatorId,
+    action,
+    payload,
+  });
+  if (error) console.error('quote_events insert failed', error);
+}
+
+export async function getQuote(id: string): Promise<{ quote: Quote; items: QuoteItem[] } | null> {
+  const { supabase } = await requireOperator();
+  const [{ data: quote }, { data: items }] = await Promise.all([
+    supabase.from('v_quotes').select('*').eq('id', id).single(),
+    supabase
+      .from('quote_items')
+      .select('*, products(name)')
+      .eq('quote_id', id)
+      .order('sort_order'),
+  ]);
+  if (!quote) return null;
+  return {
+    quote: quote as Quote,
+    items: (items ?? []).map((i: Record<string, unknown>) => ({
+      ...(i as unknown as QuoteItem),
+      product_name: (i.products as { name?: string } | null)?.name ?? null,
+    })),
+  };
+}
+
+export async function getQuoteEvents(quoteId: string): Promise<QuoteEvent[]> {
+  const { supabase } = await requireOperator();
+  const { data } = await supabase
+    .from('quote_events')
+    .select('*, operators(full_name, email)')
+    .eq('quote_id', quoteId)
+    .order('created_at', { ascending: false });
+  return (data ?? []).map((e: Record<string, unknown>) => ({
+    ...(e as unknown as QuoteEvent),
     operator_name: (e.operators as { full_name?: string; email?: string } | null)?.full_name
       ?? (e.operators as { email?: string } | null)?.email
       ?? null,
