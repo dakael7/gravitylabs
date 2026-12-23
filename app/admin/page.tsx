@@ -43,7 +43,7 @@ export default async function AdminDashboard() {
     <div className="space-y-8">
       <header>
         <p className="overline">Panel administrativo</p>
-        <h1 className="font-display mt-1 text-3xl font-bold text-bone">Licencias VELVET</h1>
+        <h1 className="font-display mt-1 text-3xl font-bold text-bone">Resumen</h1>
       </header>
 
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
