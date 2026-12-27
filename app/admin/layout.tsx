@@ -13,6 +13,7 @@ import {
   BarChart3,
   FileText,
   Sparkles,
+  MessagesSquare,
   type LucideIcon,
 } from 'lucide-react';
 import { createClient } from '@/app/lib/supabase/server';
@@ -27,6 +28,7 @@ const NAV: { href: string; label: string; icon: LucideIcon; adminOnly?: boolean 
   { href: '/admin/clientes', label: 'Clientes', icon: Users },
   { href: '/admin/licencias', label: 'Licencias', icon: KeyRound },
   { href: '/admin/cotizaciones', label: 'Cotizaciones', icon: FileText },
+  { href: '/admin/workspace', label: 'Workspace', icon: MessagesSquare },
   { href: '/admin/cobranza', label: 'Cobranza', icon: Receipt },
   { href: '/admin/dispositivos', label: 'Dispositivos', icon: MonitorSmartphone },
   { href: '/admin/productos', label: 'Productos', icon: Package },

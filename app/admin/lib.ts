@@ -222,6 +222,103 @@ export interface QuoteEvent {
   operator_name?: string | null;
 }
 
+// ---------- Workspace (chats, cuadernos, notas) ----------
+
+export type NotebookPermission = 'viewer' | 'editor';
+export type NotePermission = 'viewer' | 'commenter' | 'editor';
+export type NoteAccess = 'owner' | NotePermission;
+
+export interface Chat {
+  id: string;
+  name: string | null;
+  created_by: string;
+  created_at: string;
+  is_group?: boolean;
+  members?: ChatMember[];
+  last_message?: { body: string; created_at: string; author_name?: string | null } | null;
+  unread?: number;
+}
+
+export interface ChatMember {
+  chat_id: string;
+  operator_id: string;
+  last_read_at: string | null;
+  joined_at: string;
+  operator_name?: string | null;
+  operator_email?: string | null;
+}
+
+export interface ChatMessage {
+  id: string;
+  chat_id: string;
+  author_id: string;
+  body: string;
+  created_at: string;
+  author_name?: string | null;
+}
+
+export interface Notebook {
+  id: string;
+  title: string;
+  description: string;
+  owner_id: string;
+  created_at: string;
+  updated_at: string;
+  my_permission?: 'owner' | NotebookPermission;
+  members?: NotebookMember[];
+  note_count?: number;
+}
+
+export interface NotebookMember {
+  notebook_id: string;
+  operator_id: string;
+  permission: NotebookPermission;
+  operator_name?: string | null;
+  operator_email?: string | null;
+}
+
+export interface Note {
+  id: string;
+  title: string;
+  content: string;
+  notebook_id: string | null;
+  owner_id: string;
+  created_at: string;
+  updated_at: string;
+  owner_name?: string | null;
+  my_access?: NoteAccess;
+  comment_count?: number;
+}
+
+export interface NoteShare {
+  note_id: string;
+  operator_id: string;
+  permission: NotePermission;
+  operator_name?: string | null;
+  operator_email?: string | null;
+}
+
+export interface NoteComment {
+  id: string;
+  note_id: string;
+  author_id: string;
+  body: string;
+  created_at: string;
+  author_name?: string | null;
+}
+
+export const NOTE_PERMISSION_LABELS: Record<NotePermission, string> = {
+  viewer: 'Ver',
+  commenter: 'Comentar',
+  editor: 'Editar',
+};
+
+export const NOTE_PERMISSION_STYLES: Record<NotePermission, string> = {
+  viewer: 'bg-zinc-500/15 text-zinc-300 border-zinc-400/30',
+  commenter: 'bg-amber-500/15 text-amber-300 border-amber-400/30',
+  editor: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30',
+};
+
 export const QUOTE_STATUS_LABELS: Record<QuoteEffectiveStatus, string> = {
   draft: 'Borrador',
   sent: 'Enviada',

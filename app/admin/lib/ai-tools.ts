@@ -91,6 +91,95 @@ async function findProduct(ctx: ToolContext, name: string) {
   return data[0];
 }
 
+// ---------- Workspace: chats, cuadernos y notas ----------
+
+interface WsChatRow {
+  id: string;
+  name: string | null;
+  created_by: string;
+  created_at: string;
+  members: { operator_id: string; name: string | null }[];
+}
+
+// Chats donde el operador actual es miembro, con nombres de miembros.
+async function myChats(ctx: ToolContext): Promise<WsChatRow[]> {
+  const { data: mem } = await ctx.supabase
+    .from('chat_members')
+    .select('chat_id')
+    .eq('operator_id', ctx.operator.id);
+  const ids = (mem ?? []).map((m) => m.chat_id);
+  if (!ids.length) return [];
+  const { data: chats } = await ctx.supabase
+    .from('chats')
+    .select('id, name, created_by, created_at')
+    .in('id', ids);
+  const { data: allMem } = await ctx.supabase
+    .from('chat_members')
+    .select('chat_id, operator_id, operators(full_name, email)')
+    .in('chat_id', ids);
+  const byChat = new Map<string, { operator_id: string; name: string | null }[]>();
+  for (const m of allMem ?? []) {
+    const op = m.operators as unknown as { full_name: string; email: string } | null;
+    const list = byChat.get(m.chat_id) ?? [];
+    list.push({ operator_id: m.operator_id, name: op?.full_name || op?.email || null });
+    byChat.set(m.chat_id, list);
+  }
+  return (chats ?? []).map((c) => ({ ...c, members: byChat.get(c.id) ?? [] }));
+}
+
+function chatDisplayName(chat: WsChatRow, meId: string): string {
+  if (chat.name) return chat.name;
+  const other = chat.members.find((m) => m.operator_id !== meId);
+  return other?.name ?? 'Chat directo';
+}
+
+async function findChat(ctx: ToolContext, ref: string): Promise<WsChatRow> {
+  const chats = await myChats(ctx);
+  const q = ref.trim().toLowerCase();
+  const exact = chats.find((c) => c.id === ref.trim());
+  if (exact) return exact;
+  const matches = chats.filter((c) => {
+    const name = chatDisplayName(c, ctx.operator.id).toLowerCase();
+    return name.includes(q) || c.members.some((m) => m.name?.toLowerCase().includes(q));
+  });
+  if (!matches.length) throw new Error(`No encontré un chat tuyo que coincida con "${ref}"`);
+  if (matches.length > 1) {
+    throw new Error(
+      `Varios chats coinciden: ${matches.map((c) => chatDisplayName(c, ctx.operator.id)).join(', ')}. Sé más específico.`,
+    );
+  }
+  return matches[0];
+}
+
+async function findNote(ctx: ToolContext, ref: string) {
+  const q = ref.trim();
+  const { data } = await ctx.supabase
+    .from('notes')
+    .select('id, title, content, notebook_id, owner_id, updated_at')
+    .ilike('title', `%${q}%`)
+    .order('updated_at', { ascending: false })
+    .limit(5);
+  if (!data?.length) throw new Error(`No encontré nota "${q}" a la que tengas acceso`);
+  if (data.length > 1) {
+    throw new Error(`Varias notas coinciden: ${data.map((n) => n.title).join(', ')}. Sé más específico.`);
+  }
+  return data[0];
+}
+
+async function findNotebook(ctx: ToolContext, ref: string) {
+  const q = ref.trim();
+  const { data } = await ctx.supabase
+    .from('notebooks')
+    .select('id, title, description, owner_id')
+    .ilike('title', `%${q}%`)
+    .limit(5);
+  if (!data?.length) throw new Error(`No encontré cuaderno "${q}"`);
+  if (data.length > 1) {
+    throw new Error(`Varios cuadernos coinciden: ${data.map((n) => n.title).join(', ')}. Sé más específico.`);
+  }
+  return data[0];
+}
+
 // ---------------------------------------------------------------
 // HERRAMIENTAS DE LECTURA (consultan la DB con los permisos del operador)
 // ---------------------------------------------------------------
@@ -208,6 +297,112 @@ const READ_TOOLS: Record<string, (args: Record<string, unknown>, ctx: ToolContex
     });
     return { meses, ventas_por_mes: porMes };
   },
+
+  // ---- Workspace ----
+  async workspace_resumen(_a, ctx) {
+    const [chats, notebooks, notes] = await Promise.all([
+      myChats(ctx),
+      ctx.supabase.from('notebooks').select('id', { count: 'exact', head: true }),
+      ctx.supabase.from('notes').select('id', { count: 'exact', head: true }),
+    ]);
+    return {
+      chats_activos: chats.length,
+      cuadernos_visibles: notebooks.count ?? 0,
+      notas_visibles: notes.count ?? 0,
+    };
+  },
+
+  async listar_chats(_a, ctx) {
+    const chats = await myChats(ctx);
+    const out = [];
+    for (const c of chats.slice(0, 20)) {
+      const { data: last } = await ctx.supabase
+        .from('chat_messages')
+        .select('body, created_at, author_id, operators(full_name)')
+        .eq('chat_id', c.id)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      out.push({
+        chat: chatDisplayName(c, ctx.operator.id),
+        miembros: c.members.map((m) => m.name).filter(Boolean),
+        ultimo_mensaje: last
+          ? {
+              de: (last.operators as unknown as { full_name: string } | null)?.full_name ?? null,
+              texto: last.body.slice(0, 120),
+              fecha: last.created_at,
+            }
+          : null,
+      });
+    }
+    return { chats: out };
+  },
+
+  async leer_chat(args, ctx) {
+    const chat = await findChat(ctx, String(args.chat ?? ''));
+    const limite = lim(Number(args.limite) || 20);
+    const { data } = await ctx.supabase
+      .from('chat_messages')
+      .select('body, created_at, author_id, operators(full_name)')
+      .eq('chat_id', chat.id)
+      .order('created_at', { ascending: false })
+      .limit(limite);
+    const messages = (data ?? [])
+      .reverse()
+      .map((m) => ({
+        de: (m.operators as unknown as { full_name: string } | null)?.full_name ?? 'Operador',
+        texto: m.body,
+        fecha: m.created_at,
+      }));
+    return { chat: chatDisplayName(chat, ctx.operator.id), mensajes: messages };
+  },
+
+  async listar_notas(args, ctx) {
+    let q = ctx.supabase
+      .from('notes')
+      .select('id, title, notebook_id, updated_at, operators!notes_owner_id_fkey(full_name)')
+      .order('updated_at', { ascending: false })
+      .limit(lim(Number(args.limite) || 15));
+    if (args.buscar) q = q.ilike('title', `%${String(args.buscar)}%`);
+    const { data } = await q;
+    return {
+      notas: (data ?? []).map((n) => ({
+        titulo: n.title,
+        dueno: (n.operators as unknown as { full_name: string } | null)?.full_name ?? null,
+        cuaderno_id: n.notebook_id,
+        actualizada: n.updated_at,
+      })),
+    };
+  },
+
+  async leer_nota(args, ctx) {
+    const note = await findNote(ctx, String(args.nota ?? ''));
+    const { data: comments } = await ctx.supabase
+      .from('note_comments')
+      .select('body, created_at, operators(full_name)')
+      .eq('note_id', note.id)
+      .order('created_at', { ascending: true })
+      .limit(20);
+    return {
+      titulo: note.title,
+      contenido: note.content,
+      actualizada: note.updated_at,
+      comentarios: (comments ?? []).map((c) => ({
+        de: (c.operators as unknown as { full_name: string } | null)?.full_name ?? 'Operador',
+        texto: c.body,
+        fecha: c.created_at,
+      })),
+    };
+  },
+
+  async listar_cuadernos(_a, ctx) {
+    const { data } = await ctx.supabase
+      .from('notebooks')
+      .select('id, title, description, updated_at')
+      .order('updated_at', { ascending: false })
+      .limit(20);
+    return { cuadernos: data ?? [] };
+  },
 };
 
 // ---------------------------------------------------------------
@@ -281,6 +476,75 @@ const SAFE_ACTIONS: Record<string, (args: Record<string, unknown>, ctx: ToolCont
     if (q.status !== 'draft') throw new Error(`La cotización ${q.quote_number} no está en borrador`);
     await sendQuote(q.id);
     return { ok: true, cotizacion: q.quote_number, estado: 'enviada' };
+  },
+
+  // ---- Workspace ----
+  async enviar_mensaje_chat(args, ctx) {
+    const chat = await findChat(ctx, String(args.chat ?? ''));
+    const body = String(args.mensaje ?? args.message ?? '').trim();
+    if (!body) throw new Error('El mensaje está vacío');
+    const { error } = await ctx.supabase.from('chat_messages').insert({
+      chat_id: chat.id,
+      author_id: ctx.operator.id,
+      body: body.slice(0, 4000),
+    });
+    if (error) throw new Error(error.message);
+    return { ok: true, chat: chatDisplayName(chat, ctx.operator.id) };
+  },
+
+  async crear_nota(args, ctx) {
+    const title = String(args.titulo ?? args.title ?? '').trim();
+    if (!title) throw new Error('La nota necesita un título');
+    let notebook_id: string | null = null;
+    if (args.cuaderno) {
+      const nb = await findNotebook(ctx, String(args.cuaderno));
+      const { data: perm } = await ctx.supabase.rpc('notebook_perm', { p_notebook: nb.id });
+      if (perm !== 'owner' && perm !== 'editor') {
+        throw new Error(`No tienes permiso de edición en el cuaderno "${nb.title}"`);
+      }
+      notebook_id = nb.id;
+    }
+    const { data: note, error } = await ctx.supabase
+      .from('notes')
+      .insert({
+        title,
+        content: String(args.contenido ?? args.content ?? ''),
+        notebook_id,
+        owner_id: ctx.operator.id,
+      })
+      .select('id')
+      .single();
+    if (error) throw new Error(error.message);
+    return { ok: true, nota: { id: note.id, titulo: title } };
+  },
+
+  async comentar_nota(args, ctx) {
+    const note = await findNote(ctx, String(args.nota ?? ''));
+    const body = String(args.comentario ?? args.comentario_texto ?? '').trim();
+    if (!body) throw new Error('El comentario está vacío');
+    const { error } = await ctx.supabase.from('note_comments').insert({
+      note_id: note.id,
+      author_id: ctx.operator.id,
+      body: body.slice(0, 2000),
+    });
+    if (error) throw new Error(error.message);
+    return { ok: true, nota: note.title };
+  },
+
+  async crear_cuaderno(args, ctx) {
+    const title = String(args.titulo ?? args.title ?? '').trim();
+    if (!title) throw new Error('El cuaderno necesita un título');
+    const { data: nb, error } = await ctx.supabase
+      .from('notebooks')
+      .insert({
+        title,
+        description: String(args.descripcion ?? args.description ?? ''),
+        owner_id: ctx.operator.id,
+      })
+      .select('id')
+      .single();
+    if (error) throw new Error(error.message);
+    return { ok: true, cuaderno: { id: nb.id, titulo: title } };
   },
 };
 
@@ -544,6 +808,76 @@ export const TOOL_DECLARATIONS = [
     name: 'enviar_cotizacion',
     description: 'Marca una cotización en borrador como enviada al cliente.',
     parameters: obj({ quote_number: str('Número COT-XXXX') }, ['quote_number']),
+  },
+  // ---- Workspace (chats, cuadernos, notas) ----
+  {
+    name: 'workspace_resumen',
+    description: 'Resumen del espacio colaborativo del operador: cuántos chats, cuadernos y notas tiene visibles.',
+    parameters: obj({}),
+  },
+  {
+    name: 'listar_chats',
+    description: 'Lista las conversaciones de chat del operador (directas y grupales) con su último mensaje.',
+    parameters: obj({}),
+  },
+  {
+    name: 'leer_chat',
+    description: 'Lee los últimos mensajes de una conversación (por nombre de chat o participante).',
+    parameters: obj({
+      chat: str('Nombre del chat o nombre de un participante'),
+      limite: num('Mensajes a leer (default 20, máx 50)'),
+    }, ['chat']),
+  },
+  {
+    name: 'listar_notas',
+    description: 'Lista notas a las que el operador tiene acceso (propias o compartidas), con título, dueño y fecha.',
+    parameters: obj({
+      buscar: str('Texto a buscar en el título'),
+      limite: num('Máximo (default 15)'),
+    }),
+  },
+  {
+    name: 'leer_nota',
+    description: 'Lee el contenido completo de una nota y sus comentarios, por título.',
+    parameters: obj({ nota: str('Título o fragmento del título de la nota') }, ['nota']),
+  },
+  {
+    name: 'listar_cuadernos',
+    description: 'Lista los cuadernos (colecciones de notas) visibles para el operador.',
+    parameters: obj({}),
+  },
+  {
+    name: 'enviar_mensaje_chat',
+    description: 'Envía un mensaje a una conversación existente del operador (chat directo o grupal).',
+    parameters: obj({
+      chat: str('Nombre del chat o participante'),
+      mensaje: str('Texto del mensaje'),
+    }, ['chat', 'mensaje']),
+  },
+  {
+    name: 'crear_nota',
+    description: 'Crea una nota nueva (del operador). Opcionalmente dentro de un cuaderno donde tenga permiso de edición.',
+    parameters: obj({
+      titulo: str('Título de la nota'),
+      contenido: str('Contenido de la nota'),
+      cuaderno: str('Nombre del cuaderno destino (opcional)'),
+    }, ['titulo']),
+  },
+  {
+    name: 'comentar_nota',
+    description: 'Agrega un comentario de retroalimentación a una nota existente.',
+    parameters: obj({
+      nota: str('Título o fragmento de la nota'),
+      comentario: str('Texto del comentario'),
+    }, ['nota', 'comentario']),
+  },
+  {
+    name: 'crear_cuaderno',
+    description: 'Crea un cuaderno nuevo (colección de notas) del operador.',
+    parameters: obj({
+      titulo: str('Título del cuaderno'),
+      descripcion: str('Descripción (opcional)'),
+    }, ['titulo']),
   },
   // ---- Acciones críticas (requieren confirmación TOTP) ----
   {
