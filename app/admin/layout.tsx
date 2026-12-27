@@ -19,6 +19,7 @@ import {
 import { createClient } from '@/app/lib/supabase/server';
 import { LogoutButton } from './components/LogoutButton';
 import { EntrophyWidget } from './components/EntrophyWidget';
+import { MainArea } from './components/MainArea';
 import { ROLE_LABELS } from './lib';
 
 
@@ -115,9 +116,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         <LogoutButton />
       </div>
 
-      <main className="flex-1 px-4 pb-16 pt-20 sm:px-8 lg:ml-60 lg:px-10 lg:pt-8">
-        <div className="mx-auto max-w-6xl">{children}</div>
-      </main>
+      <MainArea>{children}</MainArea>
       <EntrophyWidget />
     </div>
   );
