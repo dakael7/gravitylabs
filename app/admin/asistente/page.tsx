@@ -1,4 +1,5 @@
 import { AsistenteChat } from './AsistenteChat';
+import { PantallaCompletaButton } from './PantallaCompletaButton';
 
 export default function AsistentePage() {
   return (
@@ -12,7 +13,7 @@ export default function AsistentePage() {
         </p>
       </header>
       <div className="mx-auto max-w-3xl">
-        <AsistenteChat />
+        <AsistenteChat headerExtra={<PantallaCompletaButton />} />
       </div>
     </div>
   );

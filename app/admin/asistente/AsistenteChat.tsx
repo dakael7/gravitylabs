@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition, type ReactNode } from 'react';
 import { Send, Sparkles, ShieldCheck } from 'lucide-react';
 
 // Entrophy · Asistente IA del panel — cliente de chat.
@@ -45,7 +45,13 @@ function EntrophyOrb({ size = 28, thinking = false }: { size?: number; thinking?
   );
 }
 
-export function AsistenteChat({ compact = false }: { compact?: boolean }) {
+export function AsistenteChat({
+  compact = false,
+  headerExtra,
+}: {
+  compact?: boolean;
+  headerExtra?: ReactNode;
+}) {
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
   const [pending, startTransition] = useTransition();
@@ -176,12 +182,15 @@ export function AsistenteChat({ compact = false }: { compact?: boolean }) {
           </p>
           <p className="text-[11px] text-muted">Asistente IA · Gravity Labs</p>
         </div>
-        {pending && (
-          <span className="ml-auto flex items-center gap-1.5 text-[11px] text-muted">
-            <i className="entrophy-dot" style={{ width: 5, height: 5 }} />
-            procesando…
-          </span>
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          {pending && (
+            <span className="flex items-center gap-1.5 text-[11px] text-muted">
+              <i className="entrophy-dot" style={{ width: 5, height: 5 }} />
+              procesando…
+            </span>
+          )}
+          {headerExtra}
+        </div>
       </div>
 
       {/* Mensajes */}

@@ -18,7 +18,7 @@ import type { Operator } from '@/app/admin/lib';
 // Las acciones críticas NO se ejecutan aquí: se devuelven como
 // `pending_actions` y el cliente las confirma con código TOTP.
 
-const MODEL = process.env.GEMINI_MODEL ?? 'gemini-2.5-flash';
+const MODEL = process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite';
 
 const SYSTEM_PROMPT = `Eres Entrophy, el asistente IA del panel administrativo de Gravity Labs (ERP de licenciamiento de software).
 
