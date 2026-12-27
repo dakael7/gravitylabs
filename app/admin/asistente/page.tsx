@@ -1,5 +1,4 @@
 import { AsistenteChat } from './AsistenteChat';
-import { PantallaCompletaButton } from './PantallaCompletaButton';
 
 export default function AsistentePage() {
   return (
@@ -12,8 +11,8 @@ export default function AsistentePage() {
           y ejecuta acciones del panel. Las acciones críticas te pedirán tu código TOTP.
         </p>
       </header>
-      <div className="mx-auto max-w-3xl">
-        <AsistenteChat headerExtra={<PantallaCompletaButton />} />
+      <div className="mx-auto max-w-5xl">
+        <AsistenteChat />
       </div>
     </div>
   );

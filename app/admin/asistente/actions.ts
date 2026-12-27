@@ -1,0 +1,118 @@
+'use server';
+
+import { createClient } from '@/app/lib/supabase/server';
+import { revalidatePath } from 'next/cache';
+
+// Conversaciones con Entrophy — privadas por operador (RLS).
+
+type Result<T = undefined> = ({ ok: true } & (T extends undefined ? object : { data: T })) | { ok: false; error: string };
+const ok = <T>(data?: T): Result<T> =>
+  (data === undefined ? { ok: true } : { ok: true, data }) as Result<T>;
+const fail = (e: unknown): { ok: false; error: string } => ({
+  ok: false,
+  error: e instanceof Error ? e.message : 'Error inesperado',
+});
+
+export interface EntrophyChatItem {
+  id: string;
+  title: string;
+  updated_at: string;
+  preview?: string | null;
+}
+
+export async function entrophyListChats(): Promise<Result<EntrophyChatItem[]>> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: 'No autenticado' };
+
+    const { data: chats, error } = await supabase
+      .from('entrophy_chats')
+      .select('id, title, updated_at')
+      .order('updated_at', { ascending: false })
+      .limit(50);
+    if (error) throw error;
+    if (!chats?.length) return ok([]);
+
+    // Último mensaje de cada chat para el preview
+    const ids = chats.map((c) => c.id);
+    const { data: msgs } = await supabase
+      .from('entrophy_messages')
+      .select('chat_id, text, created_at')
+      .in('chat_id', ids)
+      .order('created_at', { ascending: false })
+      .limit(200);
+    const lastByChat = new Map<string, string>();
+    for (const m of msgs ?? []) {
+      if (!lastByChat.has(m.chat_id)) lastByChat.set(m.chat_id, m.text);
+    }
+
+    return ok(
+      chats.map((c) => ({
+        id: c.id,
+        title: c.title,
+        updated_at: c.updated_at,
+        preview: lastByChat.get(c.id)?.slice(0, 80) ?? null,
+      })),
+    );
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function entrophyGetChat(
+  chatId: string,
+): Promise<Result<{ id: string; title: string; messages: { role: 'user' | 'assistant'; text: string }[] }>> {
+  try {
+    const supabase = await createClient();
+    const [{ data: chat, error: cErr }, { data: msgs, error: mErr }] = await Promise.all([
+      supabase.from('entrophy_chats').select('id, title').eq('id', chatId).single(),
+      supabase
+        .from('entrophy_messages')
+        .select('role, text')
+        .eq('chat_id', chatId)
+        .order('created_at', { ascending: true })
+        .limit(200),
+    ]);
+    if (cErr) throw cErr;
+    if (mErr) throw mErr;
+    return ok({
+      id: chat.id,
+      title: chat.title,
+      messages: (msgs ?? []).map((m) => ({ role: m.role as 'user' | 'assistant', text: m.text })),
+    });
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function entrophyRenameChat(chatId: string, title: string): Promise<Result> {
+  try {
+    const supabase = await createClient();
+    const t = title.trim().slice(0, 80);
+    if (!t) return { ok: false, error: 'Título vacío' };
+    const { error } = await supabase
+      .from('entrophy_chats')
+      .update({ title: t, updated_at: new Date().toISOString() })
+      .eq('id', chatId);
+    if (error) throw error;
+    revalidatePath('/admin/asistente');
+    return ok();
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function entrophyDeleteChat(chatId: string): Promise<Result> {
+  try {
+    const supabase = await createClient();
+    const { error } = await supabase.from('entrophy_chats').delete().eq('id', chatId);
+    if (error) throw error;
+    revalidatePath('/admin/asistente');
+    return ok();
+  } catch (e) {
+    return fail(e);
+  }
+}

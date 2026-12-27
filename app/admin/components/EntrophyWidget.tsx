@@ -49,7 +49,7 @@ export function EntrophyWidget() {
         <div
           className={
             full
-              ? 'entrophy-panel entrophy-panel-full entrophy-panel-open fixed inset-0 z-50 flex h-full w-full flex-col'
+              ? 'entrophy-panel entrophy-panel-full entrophy-panel-open fixed inset-y-0 right-0 z-40 flex w-full flex-col lg:left-60'
               : 'entrophy-panel entrophy-panel-open fixed bottom-20 right-4 z-40 flex h-[32rem] w-[22rem] max-w-[calc(100vw-2rem)] flex-col max-sm:inset-x-4 max-sm:bottom-4 max-sm:h-[70dvh] max-sm:w-auto'
           }
         >

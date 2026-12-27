@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@/app/lib/supabase/server';
 import { TotpEnroll } from './TotpEnroll';
 import { FirmaForm } from './FirmaForm';
+import { PerfilForm } from './PerfilForm';
 import { ROLE_LABELS } from '../lib';
 
 
@@ -43,6 +44,13 @@ export default async function PerfilPage() {
           </div>
         </dl>
       </div>
+
+      <PerfilForm
+        firstName={operator?.first_name ?? ''}
+        lastName={operator?.last_name ?? ''}
+        fullName={operator?.full_name ?? ''}
+        jobTitle={operator?.job_title ?? ''}
+      />
 
       <TotpEnroll verifiedCount={verified.length} />
 

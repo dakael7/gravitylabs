@@ -28,6 +28,33 @@ import type { Operator } from '../lib';
 export interface ToolContext {
   supabase: SupabaseClient;
   operator: Operator;
+  // true si la sesión ya verificó TOTP (AAL2): permite ver datos sensibles.
+  elevated: boolean;
+}
+
+// ---------- Enmascarado de datos sensibles ----------
+// Sin TOTP la IA solo ve versiones enmascaradas de claves de
+// licencia, RIF, emails, teléfonos e IDs de dispositivo.
+
+export const NEEDS_TOTP = '__needs_totp' as const;
+
+const maskLicenseKey = (k: string) =>
+  k.length > 14 ? `${k.slice(0, 9)}••••${k.slice(-4)}` : '••••••••';
+const maskRif = (r: string | null | undefined) =>
+  r ? `${r.slice(0, 2)}${'•'.repeat(Math.max(r.length - 3, 3))}${r.slice(-1)}` : r;
+const maskEmail = (e: string | null | undefined) => {
+  if (!e) return e;
+  const [user, domain] = e.split('@');
+  return domain ? `${user?.slice(0, 1) ?? ''}***@${domain}` : '***';
+};
+const maskPhone = (p: string | null | undefined) =>
+  p && p.length > 4 ? `••••${p.slice(-4)}` : p ? '••••' : p;
+const maskId = (id: string | null | undefined) =>
+  id && id.length > 8 ? `${id.slice(0, 4)}••••${id.slice(-4)}` : id ? '••••' : id;
+
+// Marca el resultado para que la ruta ofrezca verificación TOTP.
+function sensitive<T extends object>(data: T, ctx: ToolContext): T & { [NEEDS_TOTP]?: true } {
+  return ctx.elevated ? data : { ...data, [NEEDS_TOTP]: true };
 }
 
 const lim = (n = 10) => Math.min(Math.max(n, 1), 50);
@@ -225,7 +252,12 @@ const READ_TOOLS: Record<string, (args: Record<string, unknown>, ctx: ToolContex
       .select('id, rif, name, legal_name, email, phone, active')
       .or(`rif.ilike.%${q}%,name.ilike.%${q}%,legal_name.ilike.%${q}%`)
       .limit(lim(Number(args.limite)));
-    return { clientes: data ?? [] };
+    const rows = (data ?? []).map((c) =>
+      ctx.elevated
+        ? c
+        : { ...c, rif: maskRif(c.rif), email: maskEmail(c.email), phone: maskPhone(c.phone) },
+    );
+    return sensitive({ clientes: rows }, ctx);
   },
 
   async listar_licencias(args, ctx) {
@@ -243,7 +275,12 @@ const READ_TOOLS: Record<string, (args: Record<string, unknown>, ctx: ToolContex
     }
     const { data, error } = await query;
     if (error) throw new Error(error.message);
-    return { licencias: data ?? [] };
+    const rows = (data ?? []).map((l) =>
+      ctx.elevated
+        ? l
+        : { ...l, license_key: maskLicenseKey(l.license_key), client_rif: maskRif(l.client_rif) },
+    );
+    return sensitive({ licencias: rows }, ctx);
   },
 
   async alertas_cobranza(_a, ctx) {
@@ -255,7 +292,12 @@ const READ_TOOLS: Record<string, (args: Record<string, unknown>, ctx: ToolContex
       .or('payment_status.in.(pending,overdue),effective_status.in.(expiring_soon,expired)')
       .order('expires_at', { ascending: true })
       .limit(20);
-    return { alertas: data ?? [] };
+    const rows = (data ?? []).map((l) =>
+      ctx.elevated
+        ? l
+        : { ...l, license_key: maskLicenseKey(l.license_key), client_rif: maskRif(l.client_rif) },
+    );
+    return sensitive({ alertas: rows }, ctx);
   },
 
   async cotizaciones_resumen(args, ctx) {
@@ -275,7 +317,12 @@ const READ_TOOLS: Record<string, (args: Record<string, unknown>, ctx: ToolContex
       .select('device_name, device_id, connection_status, last_seen_at, product_name, client_name, license_key')
       .order('last_seen_at', { ascending: false, nullsFirst: false })
       .limit(30);
-    return { dispositivos: data ?? [] };
+    const rows = (data ?? []).map((d) =>
+      ctx.elevated
+        ? d
+        : { ...d, license_key: maskLicenseKey(d.license_key), device_id: maskId(d.device_id) },
+    );
+    return sensitive({ dispositivos: rows }, ctx);
   },
 
   async ventas_resumen(args, ctx) {
@@ -546,6 +593,23 @@ const SAFE_ACTIONS: Record<string, (args: Record<string, unknown>, ctx: ToolCont
     if (error) throw new Error(error.message);
     return { ok: true, cuaderno: { id: nb.id, titulo: title } };
   },
+
+  async guardar_memoria(args, ctx) {
+    const key = String(args.clave ?? args.key ?? '').trim().slice(0, 80);
+    const value = String(args.valor ?? args.value ?? '').trim().slice(0, 1000);
+    if (!key || !value) throw new Error('La memoria necesita clave y valor');
+    const { error } = await ctx.supabase.from('ai_memories').upsert(
+      {
+        operator_id: ctx.operator.id,
+        key,
+        value,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'operator_id,key' },
+    );
+    if (error) throw new Error(error.message);
+    return { ok: true, memoria: key };
+  },
 };
 
 // ---------------------------------------------------------------
@@ -697,6 +761,17 @@ export const CRITICAL_ACTIONS: Record<string, CriticalActionDef> = {
       const q = await findQuote(ctx, String(args.quote_number));
       await loseQuote(q.id, String(args.motivo ?? 'Perdida desde el asistente'));
       return { cotizacion: q.quote_number, estado: 'perdida' };
+    },
+  },
+
+  // Pseudo-acción: no la invoca la IA — la emite la ruta cuando una
+  // herramienta devolvió datos enmascarados. El TOTP ya elevó la sesión.
+  ver_datos_sensibles: {
+    async summary() {
+      return 'Verificar tu código TOTP para ver claves de licencia y datos completos de clientes';
+    },
+    async run() {
+      return { ok: true, mensaje: 'Datos sensibles desbloqueados por el resto de esta sesión.' };
     },
   },
 };
@@ -878,6 +953,14 @@ export const TOOL_DECLARATIONS = [
       titulo: str('Título del cuaderno'),
       descripcion: str('Descripción (opcional)'),
     }, ['titulo']),
+  },
+  {
+    name: 'guardar_memoria',
+    description: 'Guarda en memoria un dato duradero del operador para futuras conversaciones: preferencias, contexto recurrente, alias de clientes, decisiones. Usar cuando el usuario comparta algo que quieras recordar ("recuérdame que…", preferencias, datos de trabajo frecuentes).',
+    parameters: obj({
+      clave: str('Clave corta del recuerdo, ej. "prefiere_respuestas" o "socio"'),
+      valor: str('Lo que debes recordar'),
+    }, ['clave', 'valor']),
   },
   // ---- Acciones críticas (requieren confirmación TOTP) ----
   {

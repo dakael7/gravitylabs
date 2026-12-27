@@ -17,6 +17,8 @@ export interface Operator {
   id: string;
   email: string;
   full_name: string;
+  first_name?: string;
+  last_name?: string;
   role: OperatorRole;
   active: boolean;
   signature_path?: string | null;
