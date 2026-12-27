@@ -19,24 +19,12 @@ interface PendingAction {
   result?: string;
 }
 
-const ACCENT = '#a3b545';
 const ACCENT_LIGHT = '#cfe08a';
 const inputCls =
   'w-full rounded-xl border border-space-border bg-space-deep px-3 py-2 text-sm text-bone outline-none focus:border-[#a3b545]';
 
 function EntrophyOrb({ size = 28 }: { size?: number }) {
-  return (
-    <span
-      className="inline-block shrink-0 rounded-full"
-      style={{
-        width: size,
-        height: size,
-        background: 'radial-gradient(circle at 32% 30%, #e8f5b0 0%, #a3b545 45%, #5c6e2e 100%)',
-        boxShadow: '0 0 12px rgba(163,181,69,0.55)',
-      }}
-      aria-hidden
-    />
-  );
+  return <span className="entrophy-orb" style={{ width: size, height: size }} aria-hidden />;
 }
 
 export function AsistenteChat({ compact = false }: { compact?: boolean }) {
@@ -146,9 +134,9 @@ export function AsistenteChat({ compact = false }: { compact?: boolean }) {
   ];
 
   return (
-    <div className={`flex flex-col ${compact ? 'h-full' : 'h-[70dvh] min-h-[30rem]'} glass-card overflow-hidden`}>
+    <div className={`flex flex-col ${compact ? 'h-full' : 'entrophy-panel h-[70dvh] min-h-[30rem]'}`}>
       {/* Header */}
-      <div className="flex items-center gap-3 border-b border-space-border px-4 py-3">
+      <div className="relative z-[1] flex items-center gap-3 border-b border-[#a3b545]/15 px-4 py-3">
         <EntrophyOrb />
         <div>
           <p className="font-display text-sm font-bold" style={{ color: ACCENT_LIGHT }}>
@@ -160,7 +148,7 @@ export function AsistenteChat({ compact = false }: { compact?: boolean }) {
       </div>
 
       {/* Mensajes */}
-      <div className="flex-1 space-y-3 overflow-y-auto p-4">
+      <div className="entrophy-messages flex-1 space-y-3 overflow-y-auto p-4">
         {messages.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
             <EntrophyOrb size={56} />
@@ -191,7 +179,7 @@ export function AsistenteChat({ compact = false }: { compact?: boolean }) {
               className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                 m.role === 'user'
                   ? 'bg-indigo-primary/25 text-bone'
-                  : 'border border-space-border bg-space-deep/70 text-bone'
+                  : 'entrophy-msg-ai text-bone'
               }`}
             >
               {m.text}
@@ -230,7 +218,7 @@ export function AsistenteChat({ compact = false }: { compact?: boolean }) {
           e.preventDefault();
           send();
         }}
-        className="flex gap-2 border-t border-space-border p-3"
+        className="relative z-[1] flex gap-2 border-t border-[#a3b545]/15 p-3"
       >
         <input
           value={input}
@@ -239,7 +227,7 @@ export function AsistenteChat({ compact = false }: { compact?: boolean }) {
           className={inputCls}
           disabled={pending}
         />
-        <button type="submit" disabled={pending || !input.trim()} className="btn !px-3" style={{ background: ACCENT }}>
+        <button type="submit" disabled={pending || !input.trim()} className="btn entrophy-send !px-3 !border-0">
           <Send size={16} />
         </button>
       </form>
@@ -251,7 +239,7 @@ function CriticalCard({ action, onConfirm }: { action: PendingAction; onConfirm:
   const [code, setCode] = useState('');
   return (
     <div className="flex justify-start">
-      <div className="w-full max-w-md rounded-xl border p-4" style={{ borderColor: 'rgba(163,181,69,0.4)', background: 'rgba(163,181,69,0.07)' }}>
+      <div className="entrophy-msg-ai w-full max-w-md rounded-xl border border-[#a3b545]/30 p-4">
         <p className="flex items-center gap-2 text-xs font-semibold" style={{ color: ACCENT_LIGHT }}>
           <ShieldCheck size={14} /> Acción crítica — requiere tu TOTP
         </p>
