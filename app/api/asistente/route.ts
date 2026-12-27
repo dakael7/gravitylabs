@@ -227,12 +227,38 @@ export async function POST(req: Request) {
     ctx.operator.email;
   const roleLabel = ROLE_LABELS[ctx.operator.role] ?? ctx.operator.role;
   const identity = `\n\nContexto del operador: te está hablando ${opName} <${ctx.operator.email}>, rol "${roleLabel}"${ctx.operator.job_title ? `, cargo "${ctx.operator.job_title}"` : ''}. Dirígete a esta persona por su nombre cuando sea natural.`;
-  let memoryBlock = '';
-  if (memories?.length) {
-    const lines = memories.map((m) => `- ${m.key}: ${m.value}`).join('\n');
-    memoryBlock = `\n\nMemoria que has guardado de este operador (contexto previo, no vuelvas a preguntar):\n${lines.slice(0, 3000)}`;
+  // Preferencias de personalización del operador (tono, verbosidad,
+  // instrucciones propias y modo feedback)
+  const { data: prefs } = await ctx.supabase
+    .from('entrophy_prefs')
+    .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode')
+    .eq('operator_id', ctx.operator.id)
+    .maybeSingle();
+
+  const memoryBlock = memories?.length
+    ? `\n\nMemoria que has guardado de este operador (contexto previo, no vuelvas a preguntar):\n${memories.map((m) => `- ${m.key}: ${m.value}`).join('\n').slice(0, 3000)}`
+    : '';
+
+  let prefsBlock = '';
+  if (prefs) {
+    const toneDesc: Record<string, string> = {
+      profesional: 'profesional y cercano, como un colega senior del equipo',
+      cercano: 'cercano, amable y conversacional',
+      formal: 'formal, cordial y medido',
+      casual: 'relajado, directo y sin ceremonias',
+    };
+    const verbDesc: Record<string, string> = {
+      concisa: 'respuestas breves y directas, sin relleno',
+      equilibrada: 'respuestas concisas con el detalle necesario',
+      detallada: 'respuestas completas con contexto, tablas y ejemplos cuando aporten',
+    };
+    prefsBlock = `\n\nPreferencias de este operador (tienen prioridad sobre el tono por defecto):
+- Tu nombre al presentarte: "${prefs.assistant_name}".
+- Tono: ${toneDesc[prefs.tone] ?? toneDesc.profesional}.
+- Verosidad: ${verbDesc[prefs.verbosity] ?? verbDesc.equilibrada}.${prefs.custom_instructions ? `\n- Instrucciones personalizadas del operador (respétalas): ${prefs.custom_instructions}` : ''}${prefs.feedback_mode ? '\n- MODO FEEDBACK ACTIVO: el operador activó tu modo feedback. Sé proactivo: opina, cuestiona supuestos, propone ideas y da observaciones aunque no se te pidan explícitamente. Sé objetivo, directo y auténtico — puedes disentir y señalar problemas, pero nunca grosero ni irrespetuoso.' : ''}`;
   }
-  const systemInstruction = SYSTEM_PROMPT + identity + memoryBlock;
+
+  const systemInstruction = SYSTEM_PROMPT + identity + memoryBlock + prefsBlock;
 
   const ai = new GoogleGenAI({ apiKey });
 

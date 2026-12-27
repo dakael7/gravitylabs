@@ -4,21 +4,27 @@ import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
+  Lightbulb,
   MessageSquarePlus,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
   Send,
+  Settings,
   ShieldCheck,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   entrophyDeleteChat,
   entrophyGetChat,
+  entrophyGetPrefs,
   entrophyListChats,
   entrophyRenameChat,
+  entrophySavePrefs,
   type EntrophyChatItem,
+  type EntrophyPrefs,
 } from './actions';
 
 // Entrophy · Asistente IA del panel — chat con conversaciones persistentes.
@@ -79,6 +85,10 @@ export function AsistenteChat({
   const [chatsReady, setChatsReady] = useState(false);
   const [chatId, setChatId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(!compact);
+  const [sidebarWidth, setSidebarWidth] = useState(224);
+  const [isResizing, setIsResizing] = useState(false);
+  const [prefs, setPrefs] = useState<EntrophyPrefs | null>(null);
+  const [prefsOpen, setPrefsOpen] = useState(false);
   const [loadingChat, setLoadingChat] = useState(false);
   const [thinkIdx, setThinkIdx] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -116,6 +126,9 @@ export function AsistenteChat({
           if (r.data[0]) openChat(r.data[0].id);
         }
       });
+      entrophyGetPrefs().then((r) => {
+        if (r.ok) setPrefs(r.data);
+      });
     }, 0);
     return () => clearTimeout(t);
   }, [openChat]);
@@ -140,6 +153,29 @@ export function AsistenteChat({
     setActions([]);
     setInput('');
     if (compact) setSidebarOpen(false);
+  }
+
+  function startResize(e: React.PointerEvent) {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+    setIsResizing(true);
+    const onMove = (ev: PointerEvent) =>
+      setSidebarWidth(Math.min(480, Math.max(200, startW + ev.clientX - startX)));
+    const onUp = () => {
+      setIsResizing(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
+  function toggleFeedback() {
+    if (!prefs) return;
+    const next = { ...prefs, feedback_mode: !prefs.feedback_mode };
+    setPrefs(next);
+    void entrophySavePrefs({ feedback_mode: next.feedback_mode });
   }
 
   function send(text?: string, opts?: { regenerate?: boolean }) {
@@ -282,14 +318,20 @@ export function AsistenteChat({
         compact ? '' : 'entrophy-panel entrophy-bleed'
       }`}
     >
-      {/* Sidebar estático: transición de ancho (página, desktop) */}
+      {/* Sidebar estático: redimensionable con el mouse (página, desktop) */}
       {!compact && (
         <div
-          className={`hidden shrink-0 overflow-hidden transition-[width] duration-300 ease-in-out md:flex ${
-            sidebarOpen ? 'w-56' : 'w-0'
+          className={`relative hidden shrink-0 overflow-hidden md:flex ${
+            isResizing ? '' : 'transition-[width] duration-300 ease-in-out'
           }`}
+          style={{ width: sidebarOpen ? sidebarWidth : 0 }}
         >
-          <div className="w-56 shrink-0">{sidebar}</div>
+          <div className="relative h-full shrink-0" style={{ width: sidebarWidth }}>
+            {sidebar}
+            {sidebarOpen && (
+              <div className="entrophy-resize-handle" onPointerDown={startResize} />
+            )}
+          </div>
         </div>
       )}
       {/* Sidebar overlay con slide (widget, todas las pantallas) */}
@@ -356,7 +398,7 @@ export function AsistenteChat({
           <EntrophyOrb />
           <div className="min-w-0">
             <p className="truncate font-display text-sm font-bold" style={{ color: ACCENT_LIGHT }}>
-              Entrophy
+              {prefs?.assistant_name ?? 'Entrophy'}
             </p>
             <p className="truncate text-[11px] text-muted">
               {loadingChat ? 'Abriendo…' : chats.find((c) => c.id === chatId)?.title ?? 'Nueva conversación'}
@@ -369,12 +411,37 @@ export function AsistenteChat({
                 procesando…
               </span>
             )}
+            {prefs && (
+              <button
+                type="button"
+                onClick={toggleFeedback}
+                title={prefs.feedback_mode ? 'Modo feedback activo — clic para desactivar' : 'Activar modo feedback'}
+                className={`rounded-lg p-1.5 transition-colors ${
+                  prefs.feedback_mode
+                    ? 'bg-[#a3b545]/20 text-[#cfe08a]'
+                    : 'text-muted hover:bg-white/5 hover:text-bone'
+                }`}
+              >
+                <Lightbulb size={16} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setPrefsOpen(true)}
+              title="Personalizar a Entrophy"
+              className="rounded-lg p-1.5 text-muted transition-colors hover:bg-white/5 hover:text-bone"
+            >
+              <Settings size={16} />
+            </button>
             {headerExtra}
           </div>
         </div>
 
-        {/* Mensajes */}
-        <div className="entrophy-messages flex-1 space-y-3 overflow-y-auto p-4">
+        {/* Mensajes — key por conversación para la transición de entrada */}
+        <div
+          key={chatId ?? 'new'}
+          className="entrophy-messages entrophy-view-in flex-1 space-y-3 overflow-y-auto p-4"
+        >
           {loadingChat && (
             <div className="space-y-3 py-2">
               <div className="entrophy-shimmer h-10 w-2/3" />
@@ -383,26 +450,44 @@ export function AsistenteChat({
             </div>
           )}
           {!loadingChat && messages.length === 0 && (
-            <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
-              <EntrophyOrb size={56} />
-              <div>
-                <p className="font-display text-lg font-bold text-bone">Hola, soy Entrophy</p>
-                <p className="mt-1 max-w-xs text-sm text-muted">
-                  Puedo consultar licencias, clientes, cotizaciones, cobranza y el workspace del
-                  equipo — y ejecutar acciones por ti (las críticas te pedirán tu TOTP).
-                </p>
-              </div>
-              <div className="flex flex-wrap justify-center gap-2">
-                {suggestions.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => send(s)}
-                    className="rounded-full border border-space-border px-3 py-1.5 text-xs text-muted transition-colors hover:border-[#a3b545]/60 hover:text-bone"
-                  >
-                    {s}
-                  </button>
-                ))}
+            <div className="relative flex h-full flex-col items-center justify-center gap-4 text-center">
+              {/* Nebulosas verdes de fondo */}
+              <span
+                className="entrophy-nebula entrophy-nebula-g1"
+                style={{ width: 360, height: 360, top: '-12%', left: '-14%' }}
+              />
+              <span
+                className="entrophy-nebula entrophy-nebula-g2"
+                style={{ width: 320, height: 320, bottom: '-16%', right: '-10%' }}
+              />
+              <span
+                className="entrophy-nebula entrophy-nebula-g3"
+                style={{ width: 240, height: 240, top: '34%', right: '22%' }}
+              />
+              <div className="relative z-10 flex flex-col items-center gap-4">
+                <EntrophyOrb size={64} />
+                <div>
+                  <p className="font-display text-xl font-bold text-bone">
+                    Hola, soy {prefs?.assistant_name ?? 'Entrophy'}
+                  </p>
+                  <p className="mt-1 max-w-sm text-sm text-muted">
+                    Puedo consultar licencias, clientes, cotizaciones, cobranza, productos y el
+                    workspace del equipo — y ejecutar acciones por ti (las críticas te pedirán tu
+                    TOTP).
+                  </p>
+                </div>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {suggestions.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => send(s)}
+                      className="rounded-full border border-[#a3b545]/30 bg-[#a3b545]/5 px-3.5 py-1.5 text-xs text-muted transition-all hover:border-[#a3b545]/60 hover:bg-[#a3b545]/10 hover:text-bone"
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           )}
@@ -489,6 +574,18 @@ export function AsistenteChat({
           </button>
         </form>
       </div>
+
+      {/* Modal de personalización */}
+      {prefsOpen && prefs && (
+        <PrefsModal
+          prefs={prefs}
+          onClose={() => setPrefsOpen(false)}
+          onSaved={(p) => {
+            setPrefs(p);
+            setPrefsOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -531,6 +628,7 @@ function ConversationsSidebar({
 }) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   return (
     <div className="entrophy-messages flex w-full flex-col border-r border-[#a3b545]/15 bg-black/20">
@@ -559,8 +657,12 @@ function ConversationsSidebar({
         {chatsReady && chats.map((c) => (
           <div
             key={c.id}
-            className={`group flex items-center gap-1 rounded-lg px-2 py-1.5 transition-colors ${
-              activeId === c.id ? 'bg-[#a3b545]/15' : 'hover:bg-white/5'
+            className={`group flex items-center gap-1 rounded-lg border border-transparent px-2 py-1.5 transition-colors ${
+              deletingId === c.id
+                ? 'entrophy-bubble-pop'
+                : activeId === c.id
+                  ? 'border-[#a3b545]/30 bg-[#a3b545]/15'
+                  : 'hover:border-[#a3b545]/15 hover:bg-white/5'
             }`}
           >
             {renamingId === c.id ? (
@@ -603,7 +705,11 @@ function ConversationsSidebar({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void onDelete(c.id)}
+                  onClick={() => {
+                    if (deletingId) return;
+                    setDeletingId(c.id);
+                    setTimeout(() => void onDelete(c.id), 480);
+                  }}
                   className="rounded p-1 text-muted hover:text-red-300"
                   title="Eliminar"
                 >
@@ -651,6 +757,134 @@ function CriticalCard({ action, onConfirm }: { action: PendingAction; onConfirm:
         <p className="mt-2 flex items-center gap-1 text-[11px] text-muted">
           <Sparkles size={11} /> Se ejecuta con tus permisos y queda en auditoría.
         </p>
+      </div>
+    </div>
+  );
+}
+
+// ---------- Modal de personalización de Entrophy ----------
+
+function PrefsModal({
+  prefs,
+  onClose,
+  onSaved,
+}: {
+  prefs: EntrophyPrefs;
+  onClose: () => void;
+  onSaved: (p: EntrophyPrefs) => void;
+}) {
+  const [form, setForm] = useState(prefs);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save() {
+    setSaving(true);
+    setError('');
+    const r = await entrophySavePrefs(form);
+    setSaving(false);
+    if (r.ok) onSaved(r.data);
+    else setError(r.error);
+  }
+
+  const labelCls = 'mb-1 block text-[11px] font-semibold uppercase tracking-wider text-muted';
+  const selectCls =
+    'w-full rounded-xl border border-space-border bg-space-deep px-3 py-2 text-sm text-bone outline-none focus:border-[#a3b545]';
+
+  return (
+    <div className="entrophy-prefs-overlay absolute inset-0 z-40 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+      <div className="entrophy-prefs-card entrophy-panel w-full max-w-md space-y-4 p-5">
+        <div className="flex items-center justify-between">
+          <p className="flex items-center gap-2 font-display text-sm font-bold" style={{ color: ACCENT_LIGHT }}>
+            <Settings size={15} /> Personalizar a Entrophy
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-muted transition-colors hover:bg-white/5 hover:text-bone"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div>
+          <label className={labelCls}>Nombre del asistente</label>
+          <input
+            value={form.assistant_name}
+            onChange={(e) => setForm({ ...form, assistant_name: e.target.value })}
+            maxLength={40}
+            className={inputCls}
+            placeholder="Entrophy"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className={labelCls}>Tono</label>
+            <select
+              value={form.tone}
+              onChange={(e) => setForm({ ...form, tone: e.target.value as EntrophyPrefs['tone'] })}
+              className={selectCls}
+            >
+              <option value="profesional">Profesional</option>
+              <option value="cercano">Cercano</option>
+              <option value="formal">Formal</option>
+              <option value="casual">Casual</option>
+            </select>
+          </div>
+          <div>
+            <label className={labelCls}>Verbosidad</label>
+            <select
+              value={form.verbosity}
+              onChange={(e) => setForm({ ...form, verbosity: e.target.value as EntrophyPrefs['verbosity'] })}
+              className={selectCls}
+            >
+              <option value="concisa">Concisa</option>
+              <option value="equilibrada">Equilibrada</option>
+              <option value="detallada">Detallada</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label className={labelCls}>Instrucciones personalizadas</label>
+          <textarea
+            value={form.custom_instructions}
+            onChange={(e) => setForm({ ...form, custom_instructions: e.target.value })}
+            maxLength={2000}
+            rows={4}
+            placeholder="Ej: Siempre responde en bullet points, enfócate en cobranza, llámame David…"
+            className={`${inputCls} resize-y`}
+          />
+        </div>
+
+        <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#a3b545]/25 bg-[#a3b545]/5 p-3">
+          <input
+            type="checkbox"
+            checked={form.feedback_mode}
+            onChange={(e) => setForm({ ...form, feedback_mode: e.target.checked })}
+            className="mt-0.5 accent-[#a3b545]"
+          />
+          <span>
+            <span className="flex items-center gap-1.5 text-sm font-semibold text-bone">
+              <Lightbulb size={14} style={{ color: ACCENT_LIGHT }} /> Modo feedback
+            </span>
+            <span className="mt-0.5 block text-[11px] text-muted">
+              Entrophy opina, cuestiona y propone ideas proactivamente — objetivo y directo,
+              sin esperar a que se lo pidas.
+            </span>
+          </span>
+        </label>
+
+        {error && <p className="text-xs text-red-300">{error}</p>}
+
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn !py-2 !text-xs">
+            Cancelar
+          </button>
+          <button type="button" onClick={save} disabled={saving} className="btn btn-primary !py-2 !text-xs">
+            {saving ? 'Guardando…' : 'Guardar'}
+          </button>
+        </div>
       </div>
     </div>
   );

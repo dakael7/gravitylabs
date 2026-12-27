@@ -116,3 +116,72 @@ export async function entrophyDeleteChat(chatId: string): Promise<Result> {
     return fail(e);
   }
 }
+
+// ---------- Preferencias de personalización de Entrophy ----------
+
+export interface EntrophyPrefs {
+  assistant_name: string;
+  tone: 'profesional' | 'cercano' | 'formal' | 'casual';
+  verbosity: 'concisa' | 'equilibrada' | 'detallada';
+  custom_instructions: string;
+  feedback_mode: boolean;
+}
+
+const PREFS_DEFAULT: EntrophyPrefs = {
+  assistant_name: 'Entrophy',
+  tone: 'profesional',
+  verbosity: 'equilibrada',
+  custom_instructions: '',
+  feedback_mode: false,
+};
+
+export async function entrophyGetPrefs(): Promise<Result<EntrophyPrefs>> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: 'No autenticado' };
+    const { data } = await supabase
+      .from('entrophy_prefs')
+      .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode')
+      .eq('operator_id', user.id)
+      .maybeSingle();
+    return ok(data ? { ...PREFS_DEFAULT, ...data } : PREFS_DEFAULT);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function entrophySavePrefs(prefs: Partial<EntrophyPrefs>): Promise<Result<EntrophyPrefs>> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: 'No autenticado' };
+
+    const clean: EntrophyPrefs = {
+      assistant_name: String(prefs.assistant_name ?? PREFS_DEFAULT.assistant_name).trim().slice(0, 40) || 'Entrophy',
+      tone: ['profesional', 'cercano', 'formal', 'casual'].includes(String(prefs.tone))
+        ? (prefs.tone as EntrophyPrefs['tone'])
+        : PREFS_DEFAULT.tone,
+      verbosity: ['concisa', 'equilibrada', 'detallada'].includes(String(prefs.verbosity))
+        ? (prefs.verbosity as EntrophyPrefs['verbosity'])
+        : PREFS_DEFAULT.verbosity,
+      custom_instructions: String(prefs.custom_instructions ?? '').slice(0, 2000),
+      feedback_mode: prefs.feedback_mode === true,
+    };
+
+    const { data, error } = await supabase
+      .from('entrophy_prefs')
+      .upsert({ operator_id: user.id, ...clean, updated_at: new Date().toISOString() })
+      .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode')
+      .single();
+    if (error) throw error;
+    revalidatePath('/admin/asistente');
+    return ok({ ...PREFS_DEFAULT, ...data });
+  } catch (e) {
+    return fail(e);
+  }
+}
