@@ -194,11 +194,12 @@ export async function POST(req: Request) {
           });
         }
       }
-      contents.push({ role: 'function', parts: fnParts });
+      contents.push({ role: 'user', parts: fnParts });
     }
   } catch (err) {
     console.error('Entrophy Gemini error', err);
-    return json({ error: 'Entrophy no pudo responder. Intenta de nuevo.' }, 502);
+    const detail = err instanceof Error ? err.message : String(err);
+    return json({ error: 'Entrophy no pudo responder. Intenta de nuevo.', detail }, 502);
   }
 
   return json({ reply, pending_actions: pendingActions });

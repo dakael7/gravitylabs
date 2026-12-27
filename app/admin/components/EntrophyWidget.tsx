@@ -12,7 +12,7 @@ export function EntrophyWidget() {
   return (
     <>
       {open && (
-        <div className="entrophy-panel fixed bottom-20 right-4 z-40 flex h-[32rem] w-[22rem] max-w-[calc(100vw-2rem)] flex-col max-sm:inset-x-4 max-sm:bottom-4 max-sm:h-[70dvh] max-sm:w-auto">
+        <div className="entrophy-panel entrophy-panel-open fixed bottom-20 right-4 z-40 flex h-[32rem] w-[22rem] max-w-[calc(100vw-2rem)] flex-col max-sm:inset-x-4 max-sm:bottom-4 max-sm:h-[70dvh] max-sm:w-auto">
           <AsistenteChat compact />
         </div>
       )}

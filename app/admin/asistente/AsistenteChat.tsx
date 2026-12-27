@@ -20,11 +20,29 @@ interface PendingAction {
 }
 
 const ACCENT_LIGHT = '#cfe08a';
+const THINKING = [
+  'Pensando…',
+  'Cristalizando ideas…',
+  'Consultando la nebulosa de datos…',
+  'Destilando información…',
+  'Revisando registros del panel…',
+  'Conectando con Supabase…',
+  'Procesando tu solicitud…',
+  'Buscando en la cartera…',
+  'Forjando respuesta…',
+  'Casi listo…',
+];
 const inputCls =
   'w-full rounded-xl border border-space-border bg-space-deep px-3 py-2 text-sm text-bone outline-none focus:border-[#a3b545]';
 
-function EntrophyOrb({ size = 28 }: { size?: number }) {
-  return <span className="entrophy-orb" style={{ width: size, height: size }} aria-hidden />;
+function EntrophyOrb({ size = 28, thinking = false }: { size?: number; thinking?: boolean }) {
+  return (
+    <span
+      className={`entrophy-orb${thinking ? ' entrophy-orb-thinking' : ''}`}
+      style={{ width: size, height: size }}
+      aria-hidden
+    />
+  );
 }
 
 export function AsistenteChat({ compact = false }: { compact?: boolean }) {
@@ -33,7 +51,18 @@ export function AsistenteChat({ compact = false }: { compact?: boolean }) {
   const [pending, startTransition] = useTransition();
   const [actions, setActions] = useState<PendingAction[]>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const [thinkIdx, setThinkIdx] = useState(0);
   const storageKey = compact ? 'entrophy-chat-widget' : 'entrophy-chat-page';
+
+  // Rota las frases del indicador mientras Entrophy "piensa"
+  useEffect(() => {
+    if (!pending) {
+      setThinkIdx(0);
+      return;
+    }
+    const t = setInterval(() => setThinkIdx((i) => (i + 1) % THINKING.length), 2200);
+    return () => clearInterval(t);
+  }, [pending]);
 
   useEffect(() => {
     try {
@@ -68,7 +97,10 @@ export function AsistenteChat({ compact = false }: { compact?: boolean }) {
           body: JSON.stringify({ messages: next }),
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error ?? 'Error del asistente');
+        if (!res.ok) {
+          const detail = typeof data.detail === 'string' ? ` — ${data.detail}` : '';
+          throw new Error(`${data.error ?? 'Error del asistente'}${detail}`);
+        }
         setMessages((m) => [...m, { role: 'assistant', text: data.reply || '…' }]);
         if (data.pending_actions?.length) {
           setActions((a) => [
@@ -144,7 +176,12 @@ export function AsistenteChat({ compact = false }: { compact?: boolean }) {
           </p>
           <p className="text-[11px] text-muted">Asistente IA · Gravity Labs</p>
         </div>
-        {pending && <span className="ml-auto text-[11px] text-muted">pensando…</span>}
+        {pending && (
+          <span className="ml-auto flex items-center gap-1.5 text-[11px] text-muted">
+            <i className="entrophy-dot" style={{ width: 5, height: 5 }} />
+            procesando…
+          </span>
+        )}
       </div>
 
       {/* Mensajes */}
@@ -174,7 +211,10 @@ export function AsistenteChat({ compact = false }: { compact?: boolean }) {
           </div>
         )}
         {messages.map((m, i) => (
-          <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+          <div
+            key={i}
+            className={`flex ${m.role === 'user' ? 'justify-end entrophy-msg-user' : 'justify-start entrophy-msg-ai-in'}`}
+          >
             <div
               className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                 m.role === 'user'
@@ -186,6 +226,26 @@ export function AsistenteChat({ compact = false }: { compact?: boolean }) {
             </div>
           </div>
         ))}
+
+        {/* Indicador de pensamiento */}
+        {pending && (
+          <div className="flex justify-start entrophy-msg-ai-in">
+            <div className="entrophy-msg-ai entrophy-thinking flex items-center gap-2.5 rounded-2xl px-4 py-3">
+              <EntrophyOrb size={22} thinking />
+              <span
+                key={thinkIdx}
+                className="entrophy-think-text min-w-[8.5rem] text-xs text-muted"
+              >
+                {THINKING[thinkIdx]}
+              </span>
+              <span className="flex items-center gap-1">
+                <i className="entrophy-dot" />
+                <i className="entrophy-dot" />
+                <i className="entrophy-dot" />
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Acciones críticas pendientes de confirmación */}
         {actions.map((a, i) =>
