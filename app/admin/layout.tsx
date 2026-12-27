@@ -12,15 +12,18 @@ import {
   MonitorSmartphone,
   BarChart3,
   FileText,
+  Sparkles,
   type LucideIcon,
 } from 'lucide-react';
 import { createClient } from '@/app/lib/supabase/server';
 import { LogoutButton } from './components/LogoutButton';
+import { EntrophyWidget } from './components/EntrophyWidget';
 import { ROLE_LABELS } from './lib';
 
 
 const NAV: { href: string; label: string; icon: LucideIcon; adminOnly?: boolean }[] = [
   { href: '/admin', label: 'Panel', icon: LayoutDashboard },
+  { href: '/admin/asistente', label: 'Entrophy', icon: Sparkles },
   { href: '/admin/clientes', label: 'Clientes', icon: Users },
   { href: '/admin/licencias', label: 'Licencias', icon: KeyRound },
   { href: '/admin/cotizaciones', label: 'Cotizaciones', icon: FileText },
@@ -113,6 +116,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       <main className="flex-1 px-4 pb-16 pt-20 sm:px-8 lg:ml-60 lg:px-10 lg:pt-8">
         <div className="mx-auto max-w-6xl">{children}</div>
       </main>
+      <EntrophyWidget />
     </div>
   );
 }
