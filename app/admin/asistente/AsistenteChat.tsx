@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   MessageSquarePlus,
   PanelLeftClose,
@@ -74,12 +76,14 @@ export function AsistenteChat({
   const [pending, startTransition] = useTransition();
   const [actions, setActions] = useState<PendingAction[]>([]);
   const [chats, setChats] = useState<EntrophyChatItem[]>([]);
+  const [chatsReady, setChatsReady] = useState(false);
   const [chatId, setChatId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(!compact);
   const [loadingChat, setLoadingChat] = useState(false);
   const [thinkIdx, setThinkIdx] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
   const didInit = useRef(false);
+  const lastUserText = useRef<string | null>(null);
 
   const refreshChats = useCallback(() => {
     entrophyListChats().then((r) => {
@@ -106,6 +110,7 @@ export function AsistenteChat({
       entrophyListChats().then((r) => {
         if (!r.ok) return;
         setChats(r.data);
+        setChatsReady(true);
         if (!didInit.current) {
           didInit.current = true;
           if (r.data[0]) openChat(r.data[0].id);
@@ -137,20 +142,27 @@ export function AsistenteChat({
     if (compact) setSidebarOpen(false);
   }
 
-  function send(text?: string) {
+  function send(text?: string, opts?: { regenerate?: boolean }) {
     const msg = (text ?? input).trim();
     if (!msg || pending) return;
-    setInput('');
+    const regenerate = opts?.regenerate === true;
     const startedAt = Date.now();
-    const next = [...messages, { role: 'user' as const, text: msg }];
-    setMessages(next);
+    if (!regenerate) {
+      setInput('');
+      lastUserText.current = msg;
+      setMessages((m) => [...m, { role: 'user' as const, text: msg }]);
+    }
 
     startTransition(async () => {
       try {
         const res = await fetch('/api/asistente', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ chat_id: chatId ?? undefined, text: msg }),
+          body: JSON.stringify({
+            chat_id: chatId ?? undefined,
+            text: msg,
+            ...(regenerate ? { regenerate: true } : {}),
+          }),
         });
         const data = await res.json();
         // Tiempo mínimo de "pensando" para que no parpadee el indicador
@@ -163,7 +175,14 @@ export function AsistenteChat({
           throw new Error(`${data.error ?? 'Error del asistente'}${detail}`);
         }
         if (data.chat_id) setChatId(data.chat_id);
-        setMessages((m) => [...m, { role: 'assistant', text: data.reply || '…' }]);
+        setMessages((m) => {
+          const replyMsg = { role: 'assistant' as const, text: data.reply || '…' };
+          if (!regenerate) return [...m, replyMsg];
+          // Regeneración: reemplaza la última respuesta (la que venía enmascarada)
+          const copy = [...m];
+          if (copy.length && copy[copy.length - 1].role === 'assistant') copy.pop();
+          return [...copy, replyMsg];
+        });
         if (data.pending_actions?.length) {
           setActions((a) => [
             ...a,
@@ -195,6 +214,7 @@ export function AsistenteChat({
           body: JSON.stringify({
             confirm: { name: action.name, args: action.args },
             totp_code: totp,
+            chat_id: chatId ?? undefined,
           }),
         });
         const data = await res.json();
@@ -207,6 +227,11 @@ export function AsistenteChat({
           return;
         }
         setActions((a) => a.map((x, i) => (i === idx ? { ...x, status: 'done' } : x)));
+        // Tras desbloquear datos sensibles, repetimos la última consulta
+        // para que la respuesta llegue con los datos completos.
+        if (action.name === 'ver_datos_sensibles' && lastUserText.current) {
+          setTimeout(() => send(lastUserText.current ?? undefined, { regenerate: true }), 600);
+        }
         setMessages((m) => [
           ...m,
           {
@@ -231,6 +256,7 @@ export function AsistenteChat({
   const sidebar = (
     <ConversationsSidebar
       chats={chats}
+      chatsReady={chatsReady}
       activeId={chatId}
       onSelect={(id) => {
         openChat(id);
@@ -252,38 +278,65 @@ export function AsistenteChat({
 
   return (
     <div
-      className={`relative flex overflow-hidden ${
-        compact
-          ? 'h-full'
-          : 'entrophy-panel h-[calc(100dvh-10rem)] min-h-[32rem]'
+      className={`relative flex h-full min-h-0 overflow-hidden ${
+        compact ? '' : 'entrophy-panel entrophy-bleed'
       }`}
     >
-      {/* Sidebar estático: solo página en pantallas medianas+ */}
-      {!compact && sidebarOpen && (
-        <div className="hidden w-56 shrink-0 flex-col border-r border-[#a3b545]/15 md:flex">
-          {sidebar}
+      {/* Sidebar estático: transición de ancho (página, desktop) */}
+      {!compact && (
+        <div
+          className={`hidden shrink-0 overflow-hidden transition-[width] duration-300 ease-in-out md:flex ${
+            sidebarOpen ? 'w-56' : 'w-0'
+          }`}
+        >
+          <div className="w-56 shrink-0">{sidebar}</div>
         </div>
       )}
-      {/* Sidebar overlay: widget siempre; página solo en móvil */}
-      {sidebarOpen && compact && (
-        <div className="absolute inset-0 z-30 flex">
-          <div className="flex w-60 max-w-[85%] flex-col shadow-2xl">{sidebar}</div>
+      {/* Sidebar overlay con slide (widget, todas las pantallas) */}
+      {compact && (
+        <div
+          className={`absolute inset-0 z-30 flex transition-opacity duration-300 ${
+            sidebarOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
+          }`}
+        >
+          <div
+            className={`flex w-60 max-w-[85%] flex-col shadow-2xl transition-transform duration-300 ease-in-out ${
+              sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+            }`}
+          >
+            {sidebar}
+          </div>
           <button
             type="button"
             aria-label="Cerrar conversaciones"
-            className="flex-1 bg-black/50"
             onClick={() => setSidebarOpen(false)}
+            className={`flex-1 bg-black/50 transition-opacity duration-300 ${
+              sidebarOpen ? 'opacity-100' : 'opacity-0'
+            }`}
           />
         </div>
       )}
-      {!compact && sidebarOpen && (
-        <div className="absolute inset-0 z-30 flex md:hidden">
-          <div className="flex w-60 max-w-[85%] flex-col shadow-2xl">{sidebar}</div>
+      {/* Sidebar overlay con slide (página, solo móvil) */}
+      {!compact && (
+        <div
+          className={`absolute inset-0 z-30 flex transition-opacity duration-300 md:hidden ${
+            sidebarOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
+          }`}
+        >
+          <div
+            className={`flex w-60 max-w-[85%] flex-col shadow-2xl transition-transform duration-300 ease-in-out ${
+              sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+            }`}
+          >
+            {sidebar}
+          </div>
           <button
             type="button"
             aria-label="Cerrar conversaciones"
-            className="flex-1 bg-black/50"
             onClick={() => setSidebarOpen(false)}
+            className={`flex-1 bg-black/50 transition-opacity duration-300 ${
+              sidebarOpen ? 'opacity-100' : 'opacity-0'
+            }`}
           />
         </div>
       )}
@@ -323,7 +376,11 @@ export function AsistenteChat({
         {/* Mensajes */}
         <div className="entrophy-messages flex-1 space-y-3 overflow-y-auto p-4">
           {loadingChat && (
-            <p className="py-8 text-center text-sm text-muted">Cargando conversación…</p>
+            <div className="space-y-3 py-2">
+              <div className="entrophy-shimmer h-10 w-2/3" />
+              <div className="entrophy-shimmer ml-auto h-10 w-1/2" />
+              <div className="entrophy-shimmer h-14 w-3/5" />
+            </div>
           )}
           {!loadingChat && messages.length === 0 && (
             <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
@@ -355,11 +412,21 @@ export function AsistenteChat({
               className={`flex ${m.role === 'user' ? 'justify-end entrophy-msg-user' : 'justify-start entrophy-msg-ai-in'}`}
             >
               <div
-                className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
-                  m.role === 'user' ? 'bg-indigo-primary/25 text-bone' : 'entrophy-msg-ai text-bone'
+                className={`max-w-[90%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                  m.role === 'user'
+                    ? 'whitespace-pre-wrap bg-indigo-primary/25 text-bone'
+                    : 'entrophy-msg-ai text-bone'
                 }`}
               >
-                {m.text}
+                {m.role === 'user' ? (
+                  m.text
+                ) : (
+                  <div className="entrophy-md">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
+                      {m.text}
+                    </ReactMarkdown>
+                  </div>
+                )}
               </div>
             </div>
           ))}
@@ -426,10 +493,28 @@ export function AsistenteChat({
   );
 }
 
+// ---------- Renderizado Markdown (GFM: tablas, listas, código) ----------
+
+const mdComponents = {
+  a: ({ node, ...props }: React.ComponentProps<'a'> & { node?: unknown }) => {
+    void node;
+    return <a {...props} target="_blank" rel="noreferrer" />;
+  },
+  table: ({ node, ...props }: React.ComponentProps<'table'> & { node?: unknown }) => {
+    void node;
+    return (
+      <div className="entrophy-table-wrap">
+        <table {...props} />
+      </div>
+    );
+  },
+};
+
 // ---------- Sidebar de conversaciones ----------
 
 function ConversationsSidebar({
   chats,
+  chatsReady,
   activeId,
   onSelect,
   onNew,
@@ -437,6 +522,7 @@ function ConversationsSidebar({
   onRename,
 }: {
   chats: EntrophyChatItem[];
+  chatsReady: boolean;
   activeId: string | null;
   onSelect: (id: string) => void;
   onNew: () => void;
@@ -459,12 +545,18 @@ function ConversationsSidebar({
         </button>
       </div>
       <div className="flex-1 space-y-0.5 overflow-y-auto p-2">
-        {chats.length === 0 && (
+        {!chatsReady ? (
+          <>
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="entrophy-shimmer h-11 w-full" />
+            ))}
+          </>
+        ) : chats.length === 0 ? (
           <p className="px-2 py-4 text-center text-[11px] text-muted">
             Sin conversaciones todavía.
           </p>
-        )}
-        {chats.map((c) => (
+        ) : null}
+        {chatsReady && chats.map((c) => (
           <div
             key={c.id}
             className={`group flex items-center gap-1 rounded-lg px-2 py-1.5 transition-colors ${

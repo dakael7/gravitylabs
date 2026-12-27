@@ -764,14 +764,14 @@ export const CRITICAL_ACTIONS: Record<string, CriticalActionDef> = {
     },
   },
 
-  // Pseudo-acción: no la invoca la IA — la emite la ruta cuando una
-  // herramienta devolvió datos enmascarados. El TOTP ya elevó la sesión.
+  // Pseudo-acción: la ruta la convierte en desbloqueo TOTP por chat
+  // (15 minutos). No la invoca la IA directamente como acción normal.
   ver_datos_sensibles: {
     async summary() {
-      return 'Verificar tu código TOTP para ver claves de licencia y datos completos de clientes';
+      return 'Verificar tu código TOTP para ver claves de licencia y datos completos (15 minutos en esta conversación)';
     },
     async run() {
-      return { ok: true, mensaje: 'Datos sensibles desbloqueados por el resto de esta sesión.' };
+      return { ok: true, mensaje: 'Datos sensibles desbloqueados por 15 minutos en esta conversación.' };
     },
   },
 };
