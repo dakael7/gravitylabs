@@ -57,7 +57,7 @@ const THINKING = [
   'Casi listo…',
 ];
 const inputCls =
-  'w-full rounded-xl border border-space-border bg-space-deep px-3 py-2 text-sm text-bone outline-none focus:border-[#a3b545]';
+  'w-full rounded-2xl border border-space-border bg-space-deep px-3.5 py-2.5 text-sm text-bone outline-none focus:border-[#a3b545]';
 const MIN_THINK_MS = 1200;
 
 function EntrophyOrb({ size = 28, thinking = false }: { size?: number; thinking?: boolean }) {
@@ -89,10 +89,11 @@ export function AsistenteChat({
   const [isResizing, setIsResizing] = useState(false);
   const [prefs, setPrefs] = useState<EntrophyPrefs | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);
+  const [welcomeOut, setWelcomeOut] = useState(false);
+  const [freshAnim, setFreshAnim] = useState(false);
   const [loadingChat, setLoadingChat] = useState(false);
   const [thinkIdx, setThinkIdx] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const didInit = useRef(false);
   const lastUserText = useRef<string | null>(null);
 
   const refreshChats = useCallback(() => {
@@ -114,16 +115,15 @@ export function AsistenteChat({
     });
   }, [compact]);
 
-  // Carga inicial: conversaciones + abrir la más reciente
+  // Carga inicial: conversaciones + preferencias.
+  // NO se abre la última conversación: cada visita empieza en la
+  // pantalla de bienvenida (chat nuevo); el historial queda en la sidebar.
   useEffect(() => {
     const t = setTimeout(() => {
       entrophyListChats().then((r) => {
-        if (!r.ok) return;
-        setChats(r.data);
-        setChatsReady(true);
-        if (!didInit.current) {
-          didInit.current = true;
-          if (r.data[0]) openChat(r.data[0].id);
+        if (r.ok) {
+          setChats(r.data);
+          setChatsReady(true);
         }
       });
       entrophyGetPrefs().then((r) => {
@@ -131,7 +131,7 @@ export function AsistenteChat({
       });
     }, 0);
     return () => clearTimeout(t);
-  }, [openChat]);
+  }, []);
 
   // Rota las frases del indicador mientras Entrophy "piensa"
   useEffect(() => {
@@ -146,6 +146,13 @@ export function AsistenteChat({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, actions.length]);
+
+  // La bienvenida termina de desvanecer una vez que hay mensajes
+  useEffect(() => {
+    if (!welcomeOut || messages.length === 0) return;
+    const t = setTimeout(() => setWelcomeOut(false), 420);
+    return () => clearTimeout(t);
+  }, [welcomeOut, messages.length]);
 
   function newChat() {
     setChatId(null);
@@ -182,6 +189,11 @@ export function AsistenteChat({
     const msg = (text ?? input).trim();
     if (!msg || pending) return;
     const regenerate = opts?.regenerate === true;
+    const wasEmpty = !regenerate && messages.length === 0 && !loadingChat;
+    if (wasEmpty) {
+      setWelcomeOut(true);
+      setFreshAnim(true);
+    }
     const startedAt = Date.now();
     if (!regenerate) {
       setInput('');
@@ -211,6 +223,7 @@ export function AsistenteChat({
           throw new Error(`${data.error ?? 'Error del asistente'}${detail}`);
         }
         if (data.chat_id) setChatId(data.chat_id);
+        if (wasEmpty) setTimeout(() => setFreshAnim(false), 1800);
         setMessages((m) => {
           const replyMsg = { role: 'assistant' as const, text: data.reply || '…' };
           if (!regenerate) return [...m, replyMsg];
@@ -290,7 +303,7 @@ export function AsistenteChat({
   ];
 
   const showEmpty = !loadingChat && messages.length === 0;
-  const composer = (
+  const composerForm = (
     <form
       onSubmit={(e) => {
         e.preventDefault();
@@ -298,7 +311,7 @@ export function AsistenteChat({
       }}
       className={
         showEmpty
-          ? 'relative z-10 mx-auto mt-6 flex w-full max-w-xl gap-2 rounded-2xl border border-[#a3b545]/25 bg-black/30 p-2 backdrop-blur-sm'
+          ? 'relative z-10 flex w-full gap-2 rounded-3xl border border-[#a3b545]/25 bg-black/40 p-2 backdrop-blur-md'
           : 'relative z-[1] flex gap-2 border-t border-[#a3b545]/15 p-3'
       }
     >
@@ -313,6 +326,14 @@ export function AsistenteChat({
         <Send size={16} />
       </button>
     </form>
+  );
+  const composer = showEmpty ? (
+    <div className="relative z-10 mx-auto mt-6 w-full max-w-xl">
+      <span className="entrophy-composer-halo" aria-hidden />
+      {composerForm}
+    </div>
+  ) : (
+    composerForm
   );
 
   const sidebar = (
@@ -466,7 +487,7 @@ export function AsistenteChat({
         {/* Mensajes — key por conversación para la transición de entrada */}
         <div
           key={chatId ?? 'new'}
-          className="entrophy-messages entrophy-view-in flex-1 space-y-3 overflow-y-auto overflow-x-hidden p-4"
+          className="entrophy-messages entrophy-view-in relative flex-1 space-y-3 overflow-y-auto overflow-x-hidden p-4"
         >
           {loadingChat && (
             <div className="space-y-3 py-2">
@@ -475,8 +496,12 @@ export function AsistenteChat({
               <div className="entrophy-shimmer h-14 w-3/5" />
             </div>
           )}
-          {!loadingChat && messages.length === 0 && (
-            <div className="relative flex h-full flex-col items-center justify-center gap-4 text-center">
+          {(!loadingChat && messages.length === 0) || welcomeOut ? (
+            <div
+              className={`absolute inset-0 flex flex-col items-center justify-center gap-4 p-4 text-center ${
+                welcomeOut && messages.length > 0 ? 'entrophy-welcome-out' : ''
+              }`}
+            >
               {/* Nebulosas verdes de fondo */}
               <span
                 className="entrophy-nebula entrophy-nebula-g1"
@@ -493,14 +518,10 @@ export function AsistenteChat({
               <div className="relative z-10 flex flex-col items-center gap-4">
                 <EntrophyOrb size={64} />
                 <div>
-                  <p className="font-display text-xl font-bold text-bone">
+                  <p className="font-display text-2xl font-bold text-bone">
                     Hola, soy {prefs?.assistant_name ?? 'Entrophy'}
                   </p>
-                  <p className="mt-1 max-w-sm text-sm text-muted">
-                    Puedo consultar licencias, clientes, cotizaciones, cobranza, productos y el
-                    workspace del equipo — y ejecutar acciones por ti (las críticas te pedirán tu
-                    TOTP).
-                  </p>
+                  <p className="mt-1 text-sm text-muted">Tu copiloto en Gravity Labs.</p>
                 </div>
                 <div className="flex flex-wrap justify-center gap-2">
                   {suggestions.map((s) => (
@@ -517,17 +538,21 @@ export function AsistenteChat({
                 {composer}
               </div>
             </div>
-          )}
+          ) : null}
           {messages.map((m, i) => (
             <div
               key={i}
               className={`flex ${m.role === 'user' ? 'justify-end entrophy-msg-user' : 'justify-start entrophy-msg-ai-in'}`}
             >
               <div
-                className={`max-w-[90%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                className={`max-w-[90%] rounded-[1.75rem] px-4 py-2.5 text-sm leading-relaxed ${
                   m.role === 'user'
-                    ? 'whitespace-pre-wrap bg-indigo-primary/25 text-bone'
-                    : 'entrophy-msg-ai text-bone'
+                    ? `whitespace-pre-wrap bg-indigo-primary/25 text-bone ${
+                        i === 0 && freshAnim ? 'entrophy-extend-right' : ''
+                      }`
+                    : `entrophy-msg-ai text-bone ${
+                        i === 1 && freshAnim ? 'entrophy-extend-left' : ''
+                      }`
                 }`}
               >
                 {m.role === 'user' ? (
@@ -546,7 +571,7 @@ export function AsistenteChat({
           {/* Indicador de pensamiento */}
           {pending && (
             <div className="flex justify-start entrophy-msg-ai-in">
-              <div className="entrophy-msg-ai entrophy-thinking flex items-center gap-2.5 rounded-2xl px-4 py-3">
+              <div className="entrophy-msg-ai entrophy-thinking flex items-center gap-2.5 rounded-[1.75rem] px-4 py-3">
                 <EntrophyOrb size={22} thinking />
                 <span key={thinkIdx} className="entrophy-think-text min-w-[9rem] text-xs text-muted">
                   {THINKING[thinkIdx]}
@@ -738,7 +763,7 @@ function CriticalCard({ action, onConfirm }: { action: PendingAction; onConfirm:
   const [code, setCode] = useState('');
   return (
     <div className="flex justify-start">
-      <div className="entrophy-msg-ai w-full max-w-md rounded-xl border border-[#a3b545]/30 p-4">
+      <div className="entrophy-msg-ai w-full max-w-md rounded-2xl border border-[#a3b545]/30 p-4">
         <p className="flex items-center gap-2 text-xs font-semibold" style={{ color: ACCENT_LIGHT }}>
           <ShieldCheck size={14} /> Acción crítica — requiere tu TOTP
         </p>

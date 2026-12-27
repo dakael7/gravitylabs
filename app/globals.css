@@ -1754,6 +1754,46 @@ body {
 .entrophy-nebula-g2 { background: radial-gradient(circle, rgba(110, 160, 90, 0.26), transparent 70%); animation-delay: -5s; }
 .entrophy-nebula-g3 { background: radial-gradient(circle, rgba(207, 224, 138, 0.20), transparent 70%); animation-delay: -9s; }
 
+/* Salida suave de la pantalla de bienvenida al empezar a chatear */
+@keyframes entrophy-welcome-out {
+  to { opacity: 0; transform: scale(0.96) translateY(-10px); filter: blur(8px); }
+}
+.entrophy-welcome-out {
+  animation: entrophy-welcome-out 0.4s ease-in forwards;
+  pointer-events: none;
+}
+
+/* Primer mensaje: dos burbujas que se "extienden" desde el centro
+   hacia cada lado del chat, de forma suave y elástica */
+@keyframes entrophy-extend-right {
+  from { transform: translateX(14%) scaleX(0.15); opacity: 0; }
+  55%  { opacity: 1; }
+  to   { transform: translateX(0) scaleX(1); opacity: 1; }
+}
+@keyframes entrophy-extend-left {
+  from { transform: translateX(-14%) scaleX(0.15); opacity: 0; }
+  55%  { opacity: 1; }
+  to   { transform: translateX(0) scaleX(1); opacity: 1; }
+}
+.entrophy-extend-right {
+  transform-origin: right center;
+  animation: entrophy-extend-right 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.entrophy-extend-left {
+  transform-origin: left center;
+  animation: entrophy-extend-left 0.9s 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Halo luminoso detrás de la barra de chat centrada */
+.entrophy-composer-halo {
+  position: absolute;
+  inset: -18px;
+  border-radius: 2.25rem;
+  background: radial-gradient(ellipse at center, rgba(163, 181, 69, 0.30), transparent 70%);
+  filter: blur(22px);
+  pointer-events: none;
+}
+
 /* Handle de redimensión de la sidebar */
 .entrophy-resize-handle {
   position: absolute;
@@ -1818,6 +1858,9 @@ body {
   .entrophy-bubble-pop,
   .entrophy-bubble-pop::after,
   .entrophy-nebula,
+  .entrophy-welcome-out,
+  .entrophy-extend-right,
+  .entrophy-extend-left,
   .entrophy-prefs-overlay,
   .entrophy-prefs-card,
   .entrophy-dot,
