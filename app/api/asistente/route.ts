@@ -8,9 +8,9 @@ import {
   TOOL_DECLARATIONS,
   type ToolContext,
 } from '@/app/admin/lib/ai-tools';
-import type { Operator } from '@/app/admin/lib';
 import { ROLE_LABELS } from '@/app/admin/lib';
 import { NEEDS_TOTP } from '@/app/admin/lib/ai-tools';
+import { authedCtx } from './shared';
 
 // POST /api/asistente
 // Body chat:    { messages: [{role:'user'|'assistant', text}] }
@@ -51,21 +51,6 @@ function json(body: unknown, status = 200) {
   return Response.json(body, { status });
 }
 
-async function requireOperatorCtx() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: json({ error: 'No autenticado' }, 401) };
-  const { data: operator } = await supabase
-    .from('operators')
-    .select('*')
-    .eq('id', user.id)
-    .single();
-  if (!operator?.active) return { error: json({ error: 'Operador inactivo' }, 403) };
-  return { supabase, operator: operator as Operator };
-}
-
 // Verifica/sube la sesión a AAL2 con el código TOTP del usuario.
 async function ensureAal2Server(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -88,7 +73,7 @@ export async function POST(req: Request) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return json({ error: 'Entrophy no está configurado: falta GEMINI_API_KEY en el servidor.' }, 503);
 
-  const ctx = await requireOperatorCtx();
+  const ctx = await authedCtx(req);
   if ('error' in ctx) return ctx.error;
 
   const body = await req.json().catch(() => null);
