@@ -57,16 +57,43 @@ function sensitive<T extends object>(data: T, ctx: ToolContext): T & { [NEEDS_TO
   return ctx.elevated ? data : { ...data, [NEEDS_TOTP]: true };
 }
 
+// Enmascara recursivamente campos sensibles dentro de objetos/jsonb
+// (payloads de eventos, datos fiscales, etc.) cuando no hay TOTP.
+const SENSITIVE_FIELD = /rif|email|phone|license_key|device_id|payment_ref|address|fiscal|secret|token|hash/i;
+function maskDeep(value: unknown, ctx: ToolContext): unknown {
+  if (ctx.elevated || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((v) => maskDeep(v, ctx));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] =
+      typeof v === 'string' && SENSITIVE_FIELD.test(k)
+        ? maskId(v)
+        : maskDeep(v, ctx);
+  }
+  return out;
+}
+
 const lim = (n = 10) => Math.min(Math.max(n, 1), 50);
 
 // ---------- Resolvers ----------
 
 async function findLicense(ctx: ToolContext, key: string) {
-  const { data } = await ctx.supabase
-    .from('v_licenses')
-    .select('*')
-    .ilike('license_key', `%${key.trim()}%`)
-    .limit(5);
+  let query = ctx.supabase.from('v_licenses').select('*').limit(5);
+  const q = key.trim();
+  if (q.includes('•')) {
+    // Clave enmascarada (ej. "VLVT-V2QS••••KYXH"): filtrar por prefijo y sufijo
+    const parts = q
+      .split('•')
+      .map((s) => s.replace(/[^a-zA-Z0-9-]/g, ''))
+      .filter(Boolean);
+    const prefix = parts[0] ?? '';
+    const suffix = parts[parts.length - 1] ?? '';
+    if (prefix) query = query.ilike('license_key', `${prefix}%`);
+    if (suffix && suffix !== prefix) query = query.ilike('license_key', `%${suffix}`);
+  } else {
+    query = query.ilike('license_key', `%${q}%`);
+  }
+  const { data } = await query;
   if (!data?.length) throw new Error(`No encontré licencia que coincida con "${key}"`);
   if (data.length > 1) {
     throw new Error(
@@ -93,7 +120,7 @@ async function findClient(ctx: ToolContext, rifOrName: string) {
   const q = rifOrName.trim();
   const { data } = await ctx.supabase
     .from('clients')
-    .select('id, rif, name, legal_name, email, phone')
+    .select('id, rif, name, legal_name, email, phone, active')
     .or(`rif.ilike.%${q}%,name.ilike.%${q}%`)
     .limit(5);
   if (!data?.length) throw new Error(`No encontré cliente "${q}"`);
@@ -311,12 +338,19 @@ const READ_TOOLS: Record<string, (args: Record<string, unknown>, ctx: ToolContex
     return { cotizaciones: data ?? [] };
   },
 
-  async dispositivos_resumen(_a, ctx) {
-    const { data } = await ctx.supabase
+  async dispositivos_resumen(args, ctx) {
+    let query = ctx.supabase
       .from('v_devices')
-      .select('device_name, device_id, connection_status, last_seen_at, product_name, client_name, license_key')
+      .select('device_name, device_id, status, connection, last_seen_at, product_name, client_name, license_key')
       .order('last_seen_at', { ascending: false, nullsFirst: false })
-      .limit(30);
+      .limit(lim(Number(args.limite) || 30));
+    if (args.estado) query = query.eq('connection', String(args.estado));
+    if (args.buscar) {
+      const b = String(args.buscar);
+      query = query.or(`client_name.ilike.%${b}%,product_name.ilike.%${b}%,device_name.ilike.%${b}%`);
+    }
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
     const rows = (data ?? []).map((d) =>
       ctx.elevated
         ? d
@@ -449,6 +483,232 @@ const READ_TOOLS: Record<string, (args: Record<string, unknown>, ctx: ToolContex
       .order('updated_at', { ascending: false })
       .limit(20);
     return { cuadernos: data ?? [] };
+  },
+
+  // ---- Cobertura completa del panel ----
+
+  async listar_productos(_a, ctx) {
+    const { data: prods } = await ctx.supabase
+      .from('products')
+      .select('id, code, name, version, active, description')
+      .order('name');
+    const [{ data: lics }, { data: devs }] = await Promise.all([
+      ctx.supabase.from('licenses').select('product_id'),
+      ctx.supabase.from('license_devices').select('product_id, status'),
+    ]);
+    const licCount = new Map<string, number>();
+    (lics ?? []).forEach((l) => {
+      if (l.product_id) licCount.set(l.product_id, (licCount.get(l.product_id) ?? 0) + 1);
+    });
+    const devCount = new Map<string, number>();
+    (devs ?? []).forEach((d) => {
+      if (d.status === 'active' && d.product_id) {
+        devCount.set(d.product_id, (devCount.get(d.product_id) ?? 0) + 1);
+      }
+    });
+    return {
+      productos: (prods ?? []).map((p) => ({
+        ...p,
+        licencias_emitidas: licCount.get(p.id ?? '') ?? 0,
+        dispositivos_activos: devCount.get(p.id ?? '') ?? 0,
+      })),
+    };
+  },
+
+  async detalle_cliente(args, ctx) {
+    const client = await findClient(ctx, String(args.cliente ?? ''));
+    const { data: lics } = await ctx.supabase
+      .from('v_licenses')
+      .select(
+        'id, license_key, product_name, effective_status, expires_at, days_remaining, amount, currency, payment_status, payment_due_at',
+      )
+      .eq('client_id', client.id)
+      .order('created_at', { ascending: false })
+      .limit(20);
+    const licIds = (lics ?? []).map((l) => l.id).filter(Boolean) as string[];
+    let deviceCount = 0;
+    if (licIds.length) {
+      const { count } = await ctx.supabase
+        .from('license_devices')
+        .select('id', { count: 'exact', head: true })
+        .in('license_id', licIds)
+        .eq('status', 'active');
+      deviceCount = count ?? 0;
+    }
+    const licRows = (lics ?? []).map((l) =>
+      ctx.elevated
+        ? l
+        : {
+            ...l,
+            license_key: maskLicenseKey((l as { license_key: string }).license_key),
+          },
+    );
+    return sensitive(
+      {
+        cliente: {
+          id: client.id,
+          rif: client.rif,
+          nombre: client.name,
+          razon_social: client.legal_name,
+          email: client.email,
+          telefono: client.phone,
+          activo: client.active,
+        },
+        dispositivos_activos: deviceCount,
+        licencias: licRows,
+      },
+      ctx,
+    );
+  },
+
+  async detalle_licencia(args, ctx) {
+    const lic = await findLicense(ctx, String(args.licencia ?? ''));
+    const [{ data: devices }, { data: events }] = await Promise.all([
+      ctx.supabase
+        .from('v_devices')
+        .select('device_name, device_id, status, connection, last_seen_at, activated_at')
+        .eq('license_id', lic.id),
+      ctx.supabase
+        .from('license_events')
+        .select('action, payload, created_at')
+        .eq('license_id', lic.id)
+        .order('created_at', { ascending: false })
+        .limit(10),
+    ]);
+    const devRows = (devices ?? []).map((d) =>
+      ctx.elevated ? d : { ...d, device_id: maskId(d.device_id) },
+    );
+    const evRows = (events ?? []).map((e) => ({
+      accion: e.action,
+      fecha: e.created_at,
+      detalle: ctx.elevated ? e.payload : maskDeep(e.payload, ctx),
+    }));
+    const base = {
+      licencia: {
+        clave: lic.license_key,
+        producto: lic.product_name,
+        cliente: lic.client_name,
+        rif: lic.client_rif,
+        estado: lic.effective_status,
+        estado_registro: lic.status,
+        emitida: lic.created_at,
+        inicio: lic.starts_at,
+        vence: lic.expires_at,
+        dias_restantes: lic.days_remaining,
+        duracion_dias: lic.duration_days,
+        monto: lic.amount,
+        moneda: lic.currency,
+        condicion_pago: lic.payment_condition,
+        estado_pago: lic.payment_status,
+        referencia_pago: lic.payment_ref,
+        vence_pago: lic.payment_due_at,
+        max_dispositivos: lic.max_devices,
+        notas: lic.notes,
+        creada_por: lic.created_by_name,
+        aprobada_por: lic.approved_by_name,
+      },
+      dispositivos: devRows,
+      eventos_recientes: evRows,
+    };
+    if (!ctx.elevated) {
+      base.licencia.clave = maskLicenseKey(lic.license_key);
+      base.licencia.rif = maskRif(lic.client_rif);
+      if (lic.payment_ref) base.licencia.referencia_pago = maskId(lic.payment_ref);
+    }
+    return sensitive(base, ctx);
+  },
+
+  async resumen_cobranza(_a, ctx) {
+    const { data } = await ctx.supabase
+      .from('v_licenses')
+      .select(
+        'license_key, client_name, client_rif, amount, currency, payment_status, payment_due_at, effective_status, expires_at',
+      )
+      .in('payment_status', ['pending', 'overdue'])
+      .order('payment_due_at', { ascending: true, nullsFirst: false })
+      .limit(100);
+    const now = Date.now();
+    const porMoneda: Record<string, { total: number; count: number }> = {};
+    const aging: Record<string, Record<string, number>> = {
+      corriente: {},
+      '1-30': {},
+      '31-60': {},
+      '61-90': {},
+      '+90': {},
+    };
+    const rows = (data ?? []).map((l) => {
+      const cur = l.currency ?? 'USD';
+      const amt = Number(l.amount ?? 0);
+      porMoneda[cur] ??= { total: 0, count: 0 };
+      porMoneda[cur].total += amt;
+      porMoneda[cur].count += 1;
+      let bucket = 'corriente';
+      if (l.payment_due_at) {
+        const days = Math.floor((now - new Date(l.payment_due_at).getTime()) / 86400000);
+        bucket =
+          days <= 0 ? 'corriente' : days <= 30 ? '1-30' : days <= 60 ? '31-60' : days <= 90 ? '61-90' : '+90';
+      }
+      aging[bucket][cur] = (aging[bucket][cur] ?? 0) + amt;
+      return ctx.elevated
+        ? l
+        : { ...l, license_key: maskLicenseKey(l.license_key), client_rif: maskRif(l.client_rif) };
+    });
+    return sensitive(
+      { cuentas_por_cobrar: porMoneda, aging_por_moneda: aging, detalle: rows.slice(0, 25) },
+      ctx,
+    );
+  },
+
+  async top_productos(args, ctx) {
+    const { data } = await ctx.supabase
+      .from('v_licenses')
+      .select('product_name, amount, currency, effective_status')
+      .limit(2000);
+    const porProducto: Record<
+      string,
+      { licencias: number; vigentes: number; montos: Record<string, number> }
+    > = {};
+    (data ?? []).forEach((l) => {
+      const name = l.product_name ?? 'Sin producto';
+      porProducto[name] ??= { licencias: 0, vigentes: 0, montos: {} };
+      porProducto[name].licencias += 1;
+      if (l.effective_status === 'active' || l.effective_status === 'expiring_soon') {
+        porProducto[name].vigentes += 1;
+      }
+      const cur = l.currency ?? 'USD';
+      porProducto[name].montos[cur] = (porProducto[name].montos[cur] ?? 0) + Number(l.amount ?? 0);
+    });
+    const top = Object.entries(porProducto)
+      .sort((a, b) => b[1].licencias - a[1].licencias)
+      .slice(0, lim(Number(args.limite) || 10));
+    return { productos: Object.fromEntries(top) };
+  },
+
+  async listar_api_keys(_a, ctx) {
+    if (ctx.operator.role !== 'admin') {
+      return { error: 'Solo los administradores pueden ver las claves de API.' };
+    }
+    const { data } = await ctx.supabase
+      .from('api_keys')
+      .select('name, key_prefix, scopes, active, last_used_at, created_at')
+      .order('created_at', { ascending: false })
+      .limit(20);
+    const rows = (data ?? []).map((k) => ({
+      ...k,
+      key_prefix: ctx.elevated ? k.key_prefix : maskId(k.key_prefix),
+    }));
+    return sensitive({ api_keys: rows }, ctx);
+  },
+
+  async listar_operadores(_a, ctx) {
+    const { data } = await ctx.supabase
+      .from('operators')
+      .select('full_name, first_name, last_name, email, role, job_title, active, created_at')
+      .order('created_at', { ascending: true });
+    const rows = (data ?? []).map((o) =>
+      ctx.elevated ? o : { ...o, email: maskEmail(o.email) },
+    );
+    return sensitive({ operadores: rows }, ctx);
   },
 };
 
@@ -824,13 +1084,52 @@ export const TOOL_DECLARATIONS = [
   },
   {
     name: 'dispositivos_resumen',
-    description: 'Dispositivos licenciados con estado de conexión (online/offline/inactive), última señal, producto y cliente.',
-    parameters: obj({}),
+    description: 'Dispositivos licenciados con estado de conexión (online/offline/inactive), última señal, producto y cliente. Filtra por estado o texto.',
+    parameters: obj({
+      estado: str('Conexión: online, offline o inactive'),
+      buscar: str('Texto: cliente, producto o nombre del dispositivo'),
+      limite: num('Máximo (default 30, máx 50)'),
+    }),
   },
   {
     name: 'ventas_resumen',
     description: 'Ventas de licencias agrupadas por mes y moneda para los últimos N meses.',
     parameters: obj({ meses: num('Meses hacia atrás (default 12, máx 36)') }),
+  },
+  {
+    name: 'listar_productos',
+    description: 'Catálogo de productos/licenciables con licencias emitidas y dispositivos activos por producto.',
+    parameters: obj({}),
+  },
+  {
+    name: 'detalle_cliente',
+    description: 'Ficha completa de un cliente: datos de contacto, licencias (estado, vencimiento, pago) y dispositivos activos.',
+    parameters: obj({ cliente: str('RIF o nombre del cliente') }, ['cliente']),
+  },
+  {
+    name: 'detalle_licencia',
+    description: 'Detalle completo de una licencia: estado, fechas, pago, dispositivos ligados e historial de eventos. Acepta clave completa o enmascarada.',
+    parameters: obj({ licencia: str('Clave VLVT-... (completa o enmascarada)') }, ['licencia']),
+  },
+  {
+    name: 'resumen_cobranza',
+    description: 'Cuentas por cobrar: totales por moneda, aging (corriente, 1-30, 31-60, 61-90, +90 días) y las deudas más antiguas.',
+    parameters: obj({}),
+  },
+  {
+    name: 'top_productos',
+    description: 'Productos con más licencias emitidas, cuántas vigentes y facturación por moneda.',
+    parameters: obj({ limite: num('Máximo (default 10)') }),
+  },
+  {
+    name: 'listar_api_keys',
+    description: 'Lista las API keys de validación (nombre, prefijo, scopes, último uso). Solo administradores.',
+    parameters: obj({}),
+  },
+  {
+    name: 'listar_operadores',
+    description: 'Lista los operadores del panel con rol, cargo y estado.',
+    parameters: obj({}),
   },
   // ---- Acciones seguras ----
   {
