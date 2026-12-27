@@ -289,6 +289,32 @@ export function AsistenteChat({
     '¿Qué recuerdas de mí?',
   ];
 
+  const showEmpty = !loadingChat && messages.length === 0;
+  const composer = (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+      className={
+        showEmpty
+          ? 'relative z-10 mx-auto mt-6 flex w-full max-w-xl gap-2 rounded-2xl border border-[#a3b545]/25 bg-black/30 p-2 backdrop-blur-sm'
+          : 'relative z-[1] flex gap-2 border-t border-[#a3b545]/15 p-3'
+      }
+    >
+      <input
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        placeholder="Pregúntale a Entrophy…"
+        className={inputCls}
+        disabled={pending}
+      />
+      <button type="submit" disabled={pending || !input.trim()} className="btn entrophy-send !px-3 !border-0">
+        <Send size={16} />
+      </button>
+    </form>
+  );
+
   const sidebar = (
     <ConversationsSidebar
       chats={chats}
@@ -440,7 +466,7 @@ export function AsistenteChat({
         {/* Mensajes — key por conversación para la transición de entrada */}
         <div
           key={chatId ?? 'new'}
-          className="entrophy-messages entrophy-view-in flex-1 space-y-3 overflow-y-auto p-4"
+          className="entrophy-messages entrophy-view-in flex-1 space-y-3 overflow-y-auto overflow-x-hidden p-4"
         >
           {loadingChat && (
             <div className="space-y-3 py-2">
@@ -488,6 +514,7 @@ export function AsistenteChat({
                     </button>
                   ))}
                 </div>
+                {composer}
               </div>
             </div>
           )}
@@ -554,25 +581,8 @@ export function AsistenteChat({
           <div ref={bottomRef} />
         </div>
 
-        {/* Input */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            send();
-          }}
-          className="relative z-[1] flex gap-2 border-t border-[#a3b545]/15 p-3"
-        >
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Pregúntale a Entrophy…"
-            className={inputCls}
-            disabled={pending}
-          />
-          <button type="submit" disabled={pending || !input.trim()} className="btn entrophy-send !px-3 !border-0">
-            <Send size={16} />
-          </button>
-        </form>
+        {/* Input (solo cuando hay conversación activa) */}
+        {!showEmpty && composer}
       </div>
 
       {/* Modal de personalización */}

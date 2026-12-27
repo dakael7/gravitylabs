@@ -1709,15 +1709,32 @@ body {
   animation: entrophy-view-in 0.32s ease both;
 }
 
-/* "Explosión" de burbuja roja al eliminar una conversación */
+/* "Explosión" de burbuja roja al eliminar una conversación:
+   crece con flash rojo + glow, estalla con anillo expansivo y colapsa */
 @keyframes entrophy-bubble-pop {
-  0%   { transform: scale(1);    opacity: 1;    box-shadow: 0 0 0 0 rgba(248, 113, 113, 0); }
-  35%  { transform: scale(1.12); opacity: 0.9;  box-shadow: 0 0 18px 4px rgba(248, 113, 113, 0.55); border-color: rgba(248, 113, 113, 0.9); }
-  100% { transform: scale(0.2);  opacity: 0;    box-shadow: 0 0 0 0 rgba(248, 113, 113, 0); }
+  0%   { transform: scale(1);     opacity: 1;    background-color: transparent; }
+  30%  { transform: scale(1.22);  opacity: 0.95; background-color: rgba(248, 113, 113, 0.22);
+         box-shadow: 0 0 26px 8px rgba(248, 113, 113, 0.55); }
+  60%  { transform: scale(1.08);  opacity: 0.65; }
+  100% { transform: scale(0.1) rotate(10deg); opacity: 0; }
+}
+@keyframes entrophy-burst-ring {
+  from { transform: scale(0.9); opacity: 0.9; }
+  to   { transform: scale(2.2); opacity: 0; }
 }
 .entrophy-bubble-pop {
-  animation: entrophy-bubble-pop 0.45s ease-in forwards;
-  border-color: rgba(248, 113, 113, 0.6) !important;
+  position: relative;
+  animation: entrophy-bubble-pop 0.55s cubic-bezier(0.5, 0, 0.8, 0.4) forwards;
+  border-color: rgba(248, 113, 113, 0.8) !important;
+}
+.entrophy-bubble-pop::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 0.8rem;
+  border: 2px solid rgba(248, 113, 113, 0.9);
+  animation: entrophy-burst-ring 0.55s ease-out forwards;
+  pointer-events: none;
 }
 
 /* Nebulosas verdes del estado vacío (chat nuevo) */
@@ -1799,6 +1816,7 @@ body {
   .entrophy-sidebar-in,
   .entrophy-view-in,
   .entrophy-bubble-pop,
+  .entrophy-bubble-pop::after,
   .entrophy-nebula,
   .entrophy-prefs-overlay,
   .entrophy-prefs-card,
