@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
+  Check,
+  ChevronDown,
+  Cpu,
   Lightbulb,
   MessageSquarePlus,
   PanelLeftClose,
@@ -496,20 +499,7 @@ export function AsistenteChat({
               </span>
             )}
             {models.length > 0 && (
-              <select
-                value={modelChoice}
-                onChange={(e) => changeModel(e.target.value)}
-                title="Modelo de IA — Automático usa el orquestador; Ensayo compara 2 modelos"
-                className="max-w-[10.5rem] cursor-pointer rounded-lg border border-space-border bg-space-deep px-2 py-1.5 text-[11px] text-muted outline-none transition-colors hover:text-bone focus:border-[#a3b545]"
-              >
-                <option value="auto">Automático</option>
-                <option value="ensemble">Ensayo · 2 modelos</option>
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
+              <ModelPicker value={modelChoice} models={models} onChange={changeModel} />
             )}
             {prefs && (
               <button
@@ -999,6 +989,138 @@ function PrefsModal({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ---------- Selector de modelo (glass dropdown) ----------
+
+const TIER_LABELS = ['Básico', 'Equilibrado', 'Avanzado'];
+
+function ModelPicker({
+  value,
+  models,
+  onChange,
+}: {
+  value: string;
+  models: ModelInfo[];
+  onChange: (choice: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const currentLabel =
+    value === 'auto'
+      ? 'Automático'
+      : value === 'ensemble'
+        ? 'Ensayo'
+        : (models.find((m) => m.id === value)?.label ?? 'Automático');
+
+  const options: { id: string; label: string; desc: string; meta?: string }[] = [
+    { id: 'auto', label: 'Automático', desc: 'El orquestador elige el modelo más barato capaz' },
+    { id: 'ensemble', label: 'Ensayo · 2 modelos', desc: 'Compara dos modelos en paralelo', meta: '×2 costo' },
+    ...models.map((m) => ({
+      id: m.id,
+      label: m.label,
+      desc: TIER_LABELS[m.tier] ?? '',
+      meta: `$${m.cost.toFixed(2)}/1M`,
+    })),
+  ];
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition-all duration-200 ${
+          open
+            ? 'border-[#a3b545]/60 bg-[#a3b545]/10 text-[#cfe08a]'
+            : 'border-space-border bg-white/[0.04] text-muted hover:border-[#a3b545]/40 hover:text-bone'
+        }`}
+        title="Modelo de IA"
+      >
+        <Cpu size={13} className={open ? 'text-[#cfe08a]' : 'text-muted'} />
+        <span className="max-w-[7.5rem] truncate">{currentLabel}</span>
+        <ChevronDown
+          size={12}
+          className={`transition-transform duration-300 ${open ? 'rotate-180 text-[#cfe08a]' : 'text-muted'}`}
+        />
+      </button>
+
+      {open && (
+        <div className="entrophy-menu absolute right-0 top-full z-[60] mt-2 w-64 overflow-hidden rounded-2xl border border-[#a3b545]/20 bg-[#0b1119]/85 p-1.5 shadow-2xl shadow-black/60">
+          <p className="px-2.5 pb-1 pt-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted/70">
+            Modelo de IA
+          </p>
+          <div className="max-h-72 space-y-0.5 overflow-y-auto">
+            {options.map((o, i) => {
+              const selected = value === o.id;
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => {
+                    onChange(o.id);
+                    setOpen(false);
+                  }}
+                  style={{ animationDelay: `${i * 28}ms` }}
+                  className={`entrophy-menu-item group flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 ${
+                    selected ? 'bg-[#a3b545]/12' : 'hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                      selected ? 'bg-[#a3b545]/20 text-[#cfe08a]' : 'bg-white/[0.05] text-muted group-hover:text-bone'
+                    }`}
+                  >
+                    {o.id === 'ensemble' ? (
+                      <Sparkles size={13} />
+                    ) : o.id === 'auto' ? (
+                      <Cpu size={13} />
+                    ) : (
+                      <Cpu size={13} />
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className={`block truncate text-xs font-semibold ${
+                        selected ? 'text-[#cfe08a]' : 'text-bone'
+                      }`}
+                    >
+                      {o.label}
+                    </span>
+                    <span className="block truncate text-[10px] text-muted">{o.desc}</span>
+                  </span>
+                  {o.meta && (
+                    <span className="shrink-0 rounded-md bg-white/[0.06] px-1.5 py-0.5 text-[9px] font-medium text-muted">
+                      {o.meta}
+                    </span>
+                  )}
+                  {selected && (
+                    <Check size={14} className="entrophy-check-pop shrink-0 text-[#cfe08a]" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
