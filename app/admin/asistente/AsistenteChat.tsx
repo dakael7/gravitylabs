@@ -6,17 +6,23 @@ import remarkGfm from 'remark-gfm';
 import {
   Check,
   ChevronDown,
+  Columns3,
   Cpu,
+  GitMerge,
+  Layers,
   Lightbulb,
   MessageSquarePlus,
   PanelLeftClose,
   PanelLeftOpen,
+  PenLine,
   Pencil,
   Send,
   Settings,
   ShieldCheck,
   Sparkles,
+  Split,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -27,6 +33,7 @@ import {
   entrophyRenameChat,
   entrophySavePrefs,
   entrophySetModelChoice,
+  entrophySetStrategy,
   type EntrophyChatItem,
   type EntrophyPrefs,
 } from './actions';
@@ -206,12 +213,21 @@ export function AsistenteChat({
   }
 
   const modelChoice = prefs?.model_choice ?? 'auto';
+  const orchestrated = modelChoice === 'ensemble' || modelChoice === 'orchestra';
+  const strategy = prefs?.orchestra_strategy ?? 'compare';
 
   function changeModel(choice: string) {
     if (!prefs || choice === modelChoice) return;
     const next = { ...prefs, model_choice: choice };
     setPrefs(next);
     void entrophySetModelChoice(choice);
+  }
+
+  function changeStrategy(s: string) {
+    if (!prefs || s === strategy) return;
+    const next = { ...prefs, orchestra_strategy: s };
+    setPrefs(next);
+    void entrophySetStrategy(s);
   }
 
   function send(text?: string, opts?: { regenerate?: boolean }) {
@@ -239,11 +255,14 @@ export function AsistenteChat({
             chat_id: chatId ?? undefined,
             text: msg,
             ...(regenerate ? { regenerate: true } : {}),
-            ...(modelChoice === 'ensemble'
-              ? { mode: 'ensemble' }
-              : modelChoice !== 'auto'
-                ? { model: modelChoice }
-                : {}),
+            ...(modelChoice === 'orchestra'
+              ? { mode: 'orchestra' }
+              : modelChoice === 'ensemble'
+                ? { mode: 'ensemble' }
+                : modelChoice !== 'auto'
+                  ? { model: modelChoice }
+                  : {}),
+            ...(orchestrated ? { strategy } : {}),
           }),
         });
         const data = await res.json();
@@ -500,6 +519,9 @@ export function AsistenteChat({
             )}
             {models.length > 0 && (
               <ModelPicker value={modelChoice} models={models} onChange={changeModel} />
+            )}
+            {orchestrated && (
+              <StrategyPicker value={strategy} onChange={changeStrategy} />
             )}
             {prefs && (
               <button
@@ -1029,12 +1051,15 @@ function ModelPicker({
     value === 'auto'
       ? 'Automático'
       : value === 'ensemble'
-        ? 'Ensayo'
-        : (models.find((m) => m.id === value)?.label ?? 'Automático');
+        ? 'Ensayo · 2'
+        : value === 'orchestra'
+          ? 'Orquesta · 4'
+          : (models.find((m) => m.id === value)?.label ?? 'Automático');
 
   const options: { id: string; label: string; desc: string; meta?: string }[] = [
     { id: 'auto', label: 'Automático', desc: 'El orquestador elige el modelo más barato capaz' },
-    { id: 'ensemble', label: 'Ensayo · 2 modelos', desc: 'Compara dos modelos en paralelo', meta: '×2 costo' },
+    { id: 'ensemble', label: 'Ensayo · 2 modelos', desc: 'Dos modelos responden en paralelo', meta: '×2 costo' },
+    { id: 'orchestra', label: 'Orquesta · 4 modelos', desc: 'Cuatro modelos coordinados con estrategias', meta: '×4 costo' },
     ...models.map((m) => ({
       id: m.id,
       label: m.label,
@@ -1091,8 +1116,8 @@ function ModelPicker({
                   >
                     {o.id === 'ensemble' ? (
                       <Sparkles size={13} />
-                    ) : o.id === 'auto' ? (
-                      <Cpu size={13} />
+                    ) : o.id === 'orchestra' ? (
+                      <Layers size={13} />
                     ) : (
                       <Cpu size={13} />
                     )}
@@ -1114,6 +1139,146 @@ function ModelPicker({
                   )}
                   {selected && (
                     <Check size={14} className="entrophy-check-pop shrink-0 text-[#cfe08a]" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- Panel de funciones avanzadas del orquestador ----------
+
+const STRATEGIES: {
+  id: string;
+  label: string;
+  desc: string;
+  icon: typeof Sparkles;
+}[] = [
+  {
+    id: 'compare',
+    label: 'Comparar',
+    desc: 'Cada modelo responde por su cuenta — ves todas las respuestas y eliges la mejor.',
+    icon: Sparkles,
+  },
+  {
+    id: 'synthesize',
+    label: 'Sintetizar',
+    desc: 'Un modelo juez fusiona las mejores partes de cada respuesta en una sola. Ideal para problemas complejos.',
+    icon: GitMerge,
+  },
+  {
+    id: 'refine',
+    label: 'Refinar',
+    desc: 'Un modelo barato hace el borrador y el más capaz lo pule. Máxima calidad con costo controlado.',
+    icon: PenLine,
+  },
+  {
+    id: 'sections',
+    label: 'Secciones',
+    desc: 'Generaciones extensas: esquema → cada modelo escribe secciones → ensamble final. Ideal para documentos largos.',
+    icon: Columns3,
+  },
+  {
+    id: 'split',
+    label: 'Dividir',
+    desc: 'Divide tu solicitud en sub-preguntas y las responde en paralelo. Resuelve múltiples problemas más rápido.',
+    icon: Split,
+  },
+];
+
+function StrategyPicker({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (s: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const current = STRATEGIES.find((s) => s.id === value) ?? STRATEGIES[0];
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition-all duration-200 ${
+          open || value !== 'compare'
+            ? 'border-[#a3b545]/60 bg-[#a3b545]/10 text-[#cfe08a]'
+            : 'border-space-border bg-white/[0.04] text-muted hover:border-[#a3b545]/40 hover:text-bone'
+        }`}
+        title="Funciones avanzadas del orquestador"
+      >
+        <Wand2 size={13} className={open || value !== 'compare' ? 'text-[#cfe08a]' : 'text-muted'} />
+        <span className="max-w-[6.5rem] truncate">{current.label}</span>
+        <ChevronDown
+          size={12}
+          className={`transition-transform duration-300 ${open ? 'rotate-180 text-[#cfe08a]' : 'text-muted'}`}
+        />
+      </button>
+
+      {open && (
+        <div className="entrophy-menu absolute right-0 top-full z-[60] mt-2 w-72 overflow-hidden rounded-2xl border border-[#a3b545]/20 bg-[#0b1119]/85 p-1.5 shadow-2xl shadow-black/60">
+          <p className="px-2.5 pb-1 pt-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted/70">
+            Funciones del orquestador
+          </p>
+          <div className="max-h-80 space-y-0.5 overflow-y-auto">
+            {STRATEGIES.map((s, i) => {
+              const selected = value === s.id;
+              const Icon = s.icon;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    onChange(s.id);
+                    setOpen(false);
+                  }}
+                  style={{ animationDelay: `${i * 30}ms` }}
+                  className={`entrophy-menu-item group flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 ${
+                    selected ? 'bg-[#a3b545]/12' : 'hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <span
+                    className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                      selected ? 'bg-[#a3b545]/20 text-[#cfe08a]' : 'bg-white/[0.05] text-muted group-hover:text-bone'
+                    }`}
+                  >
+                    <Icon size={13} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className={`block text-xs font-semibold ${
+                        selected ? 'text-[#cfe08a]' : 'text-bone'
+                      }`}
+                    >
+                      {s.label}
+                    </span>
+                    <span className="block text-[10px] leading-snug text-muted">{s.desc}</span>
+                  </span>
+                  {selected && (
+                    <Check size={14} className="entrophy-check-pop mt-1 shrink-0 text-[#cfe08a]" />
                   )}
                 </button>
               );

@@ -125,8 +125,10 @@ export interface EntrophyPrefs {
   verbosity: 'concisa' | 'equilibrada' | 'detallada';
   custom_instructions: string;
   feedback_mode: boolean;
-  /** 'auto' | 'ensemble' | id de modelo del registry (ai-client.ts) */
+  /** 'auto' | 'ensemble' (2 modelos) | 'orchestra' (4 modelos) | id de modelo */
   model_choice: string;
+  /** Estrategia del orquestador: compare | synthesize | refine | sections | split */
+  orchestra_strategy: string;
 }
 
 const PREFS_DEFAULT: EntrophyPrefs = {
@@ -136,7 +138,10 @@ const PREFS_DEFAULT: EntrophyPrefs = {
   custom_instructions: '',
   feedback_mode: false,
   model_choice: 'auto',
+  orchestra_strategy: 'compare',
 };
+
+export const ORCHESTRA_STRATEGIES = ['compare', 'synthesize', 'refine', 'sections', 'split'] as const;
 
 export async function entrophyGetPrefs(): Promise<Result<EntrophyPrefs>> {
   try {
@@ -147,7 +152,7 @@ export async function entrophyGetPrefs(): Promise<Result<EntrophyPrefs>> {
     if (!user) return { ok: false, error: 'No autenticado' };
     const { data } = await supabase
       .from('entrophy_prefs')
-      .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode, model_choice')
+      .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode, model_choice, orchestra_strategy')
       .eq('operator_id', user.id)
       .maybeSingle();
     return ok(data ? { ...PREFS_DEFAULT, ...data } : PREFS_DEFAULT);
@@ -177,12 +182,17 @@ export async function entrophySavePrefs(prefs: Partial<EntrophyPrefs>): Promise<
       model_choice: typeof prefs.model_choice === 'string' && prefs.model_choice.trim()
         ? prefs.model_choice.trim().slice(0, 60)
         : PREFS_DEFAULT.model_choice,
+      orchestra_strategy: ORCHESTRA_STRATEGIES.includes(
+        String(prefs.orchestra_strategy) as (typeof ORCHESTRA_STRATEGIES)[number],
+      )
+        ? String(prefs.orchestra_strategy)
+        : PREFS_DEFAULT.orchestra_strategy,
     };
 
     const { data, error } = await supabase
       .from('entrophy_prefs')
       .upsert({ operator_id: user.id, ...clean, updated_at: new Date().toISOString() })
-      .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode, model_choice')
+      .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode, model_choice, orchestra_strategy')
       .single();
     if (error) throw error;
     revalidatePath('/admin/asistente');
@@ -212,6 +222,36 @@ export async function entrophySetModelChoice(choice: string): Promise<Result<{ m
       });
     if (error) throw error;
     return ok({ model_choice: clean });
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+// Estrategia del orquestador multi-modelo.
+export async function entrophySetStrategy(
+  strategy: string,
+): Promise<Result<{ orchestra_strategy: string }>> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: 'No autenticado' };
+
+    const clean = ORCHESTRA_STRATEGIES.includes(
+      strategy as (typeof ORCHESTRA_STRATEGIES)[number],
+    )
+      ? strategy
+      : 'compare';
+    const { error } = await supabase
+      .from('entrophy_prefs')
+      .upsert({
+        operator_id: user.id,
+        orchestra_strategy: clean,
+        updated_at: new Date().toISOString(),
+      });
+    if (error) throw error;
+    return ok({ orchestra_strategy: clean });
   } catch (e) {
     return fail(e);
   }

@@ -8,6 +8,7 @@ import {
   type ToolContext,
 } from '@/app/admin/lib/ai-tools';
 import {
+  availableModels,
   chatComplete,
   cheapestModel,
   pickModel,
@@ -244,7 +245,7 @@ export async function POST(req: Request) {
   // instrucciones propias y modo feedback)
   const { data: prefs } = await ctx.supabase
     .from('entrophy_prefs')
-    .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode, model_choice')
+    .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode, model_choice, orchestra_strategy')
     .eq('operator_id', ctx.operator.id)
     .maybeSingle();
   const assistantName = prefs?.assistant_name?.trim() || 'Entrophy';
@@ -281,9 +282,26 @@ export async function POST(req: Request) {
   const toolSpecs = TOOL_DECLARATIONS as unknown as ToolSpec[];
   const prefChoice = (prefs?.model_choice ?? 'auto').trim() || 'auto';
   const bodyModel = typeof body.model === 'string' ? body.model.trim() : '';
-  const ensemble = body.mode === 'ensemble' || prefChoice === 'ensemble';
+  // Orquestador: 'ensemble' = 2 modelos en paralelo, 'orchestra' = 4.
+  // body.mode tiene prioridad sobre la preferencia guardada.
+  const modeChoice =
+    body.mode === 'ensemble' || body.mode === 'orchestra'
+      ? body.mode
+      : prefChoice === 'ensemble' || prefChoice === 'orchestra'
+        ? prefChoice
+        : 'single';
+  const bodyStrategy = typeof body.strategy === 'string' ? body.strategy.trim() : '';
+  const strategy =
+    ['compare', 'synthesize', 'refine', 'sections', 'split'].includes(bodyStrategy)
+      ? bodyStrategy
+      : ((prefs?.orchestra_strategy as string | undefined) ?? 'compare');
   const explicitModel =
-    bodyModel || (prefChoice !== 'auto' && prefChoice !== 'ensemble' ? prefChoice : '');
+    bodyModel ||
+    (prefChoice !== 'auto' && prefChoice !== 'ensemble' && prefChoice !== 'orchestra'
+      ? prefChoice
+      : '');
+  // Un modelo explícito siempre gana: el orquestador no aplica.
+  const modeSize = explicitModel ? 0 : modeChoice === 'orchestra' ? 4 : modeChoice === 'ensemble' ? 2 : 0;
   const candidates = pickModel(text, explicitModel || null);
   if (!candidates.length) {
     return json(
@@ -305,8 +323,17 @@ export async function POST(req: Request) {
 
   // Un ciclo completo de agente: hasta 6 pasos de tool-calling.
   // Cada corrida recibe su propia copia de los mensajes (el loop los muta).
-  async function runAgent(cands: ModelEntry[]): Promise<AgentRun> {
+  // `lastUserText` reemplaza la consulta original (estrategia "split").
+  async function runAgent(cands: ModelEntry[], lastUserText?: string): Promise<AgentRun> {
     const msgs = structuredClone(messages) as NeutralMessage[];
+    if (lastUserText !== undefined) {
+      const last = msgs[msgs.length - 1];
+      if (last?.role === 'user' && last.text === text) {
+        msgs[msgs.length - 1] = { role: 'user', text: lastUserText };
+      } else {
+        msgs.push({ role: 'user', text: lastUserText });
+      }
+    }
     const pending: PendingAction[] = [];
     let reply = '';
     let used = cands[0];
@@ -392,6 +419,85 @@ export async function POST(req: Request) {
     return { reply, pendingActions: pending, model: used };
   }
 
+  // ---------- Helpers del orquestador ----------
+
+  // Llamada simple sin tools (juez, pulido, division de secciones).
+  async function plainCall(
+    model: ModelEntry,
+    system: string,
+    prompt: string,
+    temperature = 0.4,
+  ): Promise<{ text: string; model: ModelEntry }> {
+    const { result, model: used } = await chatComplete([model], {
+      system,
+      messages: [{ role: 'user', text: prompt }],
+      tools: [],
+      temperature,
+    });
+    return { text: result.text, model: used };
+  }
+
+  // Hasta `n` modelos priorizando providers distintos (peras con peras).
+  function pickDiverse(cands: ModelEntry[], n: number): ModelEntry[] {
+    const out: ModelEntry[] = [];
+    const providers = new Set<string>();
+    for (const c of cands) {
+      if (out.length >= n) break;
+      if (!providers.has(c.provider)) {
+        out.push(c);
+        providers.add(c.provider);
+      }
+    }
+    for (const c of cands) {
+      if (out.length >= n) break;
+      if (!out.includes(c)) out.push(c);
+    }
+    return out;
+  }
+
+  // Orden de candidatos para el agente i: su modelo primero, el resto de
+  // fallback — así cada agente "prefiere" un modelo distinto.
+  function agentCandidates(diverse: ModelEntry[], i: number, all: ModelEntry[]): ModelEntry[] {
+    const primary = diverse[i % diverse.length];
+    const rest = [
+      ...diverse.filter((m) => m !== primary),
+      ...all.filter((m) => !diverse.includes(m)),
+    ];
+    return [primary, ...rest];
+  }
+
+  // Modelo más capaz disponible (tier alto, luego mayor costo).
+  const strongest =
+    [...availableModels()].sort((a, b) => b.tier - a.tier || b.cost - a.cost)[0] ??
+    candidates[0];
+  const cheapest = cheapestModel() ?? candidates[0];
+
+  function mergePending(runs: AgentRun[]) {
+    for (const p of runs.flatMap((r) => r.pendingActions)) {
+      const key = `${p.name}:${JSON.stringify(p.args)}`;
+      if (!seenActions.has(key)) {
+        seenActions.add(key);
+        pendingActions.push(p);
+      }
+    }
+  }
+
+  // Parser de listas de líneas (secciones / sub-preguntas generadas por IA).
+  function parseLines(raw: string, max: number): string[] {
+    return raw
+      .split('\n')
+      .map((l) =>
+        l
+          .trim()
+          .replace(/^[-*•\d.)\s]+/, '')
+          .replace(/^["'«»]+|["'«»]+$/g, '')
+          .trim(),
+      )
+      .filter((l) => l.length > 3)
+      .slice(0, max);
+  }
+
+  // ---------- Ejecución según modo/estrategia ----------
   let reply = '';
   let usedModel = '';
   let ensembleResults:
@@ -399,36 +505,143 @@ export async function POST(req: Request) {
     | undefined;
   const pendingActions: PendingAction[] = [];
   const seenActions = new Set<string>();
+  const diverse = modeSize > 0 ? pickDiverse(candidates, modeSize) : [];
 
   try {
-    if (ensemble) {
-      // Ensayo: dos modelos en paralelo, priorizando providers distintos
-      // para comparar respuestas realmente diferentes.
-      const alt =
-        candidates.find((c) => c.provider !== candidates[0].provider) ??
-        candidates[1];
-      const secondary = alt
-        ? [alt, ...candidates.filter((c) => c !== alt)]
-        : candidates;
-      const [runA, runB] = await Promise.all([runAgent(candidates), runAgent(secondary)]);
-      reply = runA.reply;
-      usedModel = runA.model.id;
-      ensembleResults = [
-        { model: runA.model.id, label: runA.model.label, reply: runA.reply },
-        { model: runB.model.id, label: runB.model.label, reply: runB.reply },
-      ];
-      for (const p of [...runA.pendingActions, ...runB.pendingActions]) {
-        const key = `${p.name}:${JSON.stringify(p.args)}`;
-        if (!seenActions.has(key)) {
-          seenActions.add(key);
-          pendingActions.push(p);
-        }
-      }
-    } else {
+    if (modeSize === 0) {
       const run = await runAgent(candidates);
       reply = run.reply;
       usedModel = run.model.id;
       pendingActions.push(...run.pendingActions);
+    } else if (strategy === 'refine') {
+      // Pipeline: borrador del modelo más barato → modelo más fuerte lo pule.
+      const draftRun = await runAgent(agentCandidates(diverse, 0, candidates));
+      const refined = await plainCall(
+        strongest,
+        `Eres el editor jefe de ${assistantName}. Recibes la consulta original de un operador del panel Gravity Labs y un borrador escrito por otro modelo. Produce la versión final: corrige errores, mejora la estructura y el tono (${assistantName}: profesional y cercano), conserva el formato markdown y las tablas, y no inventes datos que el borrador no tenga. Responde solo la respuesta final.`,
+        `Consulta del operador:\n${text}\n\nBorrador (${draftRun.model.label}):\n${draftRun.reply}\n\nVersión final:`,
+        0.4,
+      );
+      reply = refined.text;
+      usedModel = refined.model.id;
+      ensembleResults = [
+        { model: draftRun.model.id, label: `${draftRun.model.label} · borrador`, reply: draftRun.reply },
+      ];
+      mergePending([draftRun]);
+    } else if (strategy === 'sections') {
+      // Generación extensa: esquema → cada modelo escribe secciones → ensamble.
+      const nSections = Math.min(8, modeSize * 2);
+      const outline = await plainCall(
+        cheapest,
+        'Eres un editor. Divide la solicitud del operador en secciones para un documento. Responde SOLO una sección por línea con el formato "Título breve — qué debe cubrir". Sin numerar, sin viñetas, sin explicaciones.',
+        `Solicitud:\n${text}\n\nDivide en exactamente ${nSections} secciones útiles para responderla extensamente.`,
+        0.3,
+      );
+      const sections = parseLines(outline.text, nSections);
+      if (sections.length < 2) {
+        // Fallback: comparación simple si el esquema no sirvió
+        const runs = await Promise.all(
+          diverse.map((_, i) => runAgent(agentCandidates(diverse, i, candidates))),
+        );
+        reply = runs[0].reply;
+        usedModel = runs[0].model.id;
+        ensembleResults = runs.map((r) => ({ model: r.model.id, label: r.model.label, reply: r.reply }));
+        mergePending(runs);
+      } else {
+        const titles = sections.map((s) => s.split('—')[0].split('-')[0].trim() || s);
+        const sectionRuns = await Promise.all(
+          sections.map(async (sec, i) => {
+            const writer = diverse[i % diverse.length];
+            const others = titles.filter((_, j) => j !== i).slice(0, 4).join(', ');
+            const out = await plainCall(
+              writer,
+              `Eres ${assistantName} escribiendo la sección "${titles[i]}" de un documento para un operador de Gravity Labs. Escribe SOLO esa sección en markdown (empieza con ## ${titles[i]}), con profundidad y datos concretos del contexto. Secciones hermanas: ${others}. No repitas la pregunta ni hagas introducción general.`,
+              `Solicitud completa del operador:\n${text}\n\nTu sección: ${sec}`,
+              0.5,
+            );
+            return { writer, title: titles[i], text: out.text };
+          }),
+        );
+        const assembled = sectionRuns.map((s) => s.text.trim()).join('\n\n');
+        const polished = await plainCall(
+          strongest,
+          `Eres el editor jefe de ${assistantName}. Recibes secciones escritas por varios modelos para un mismo documento. Ensámblalas en un texto cohesivo: transiciones suaves, elimina repeticiones entre secciones, formato markdown limpio (## para títulos de sección). Responde solo el documento final, sin comentarios.`,
+          `Solicitud original del operador:\n${text}\n\nBorrador por secciones:\n${assembled.slice(0, 24000)}\n\nDocumento final:`,
+          0.3,
+        );
+        reply = polished.text;
+        usedModel = polished.model.id;
+        // Una entrada de ensemble por modelo escritor con sus secciones.
+        const byModel = new Map<string, { label: string; parts: string[] }>();
+        for (const s of sectionRuns) {
+          const key = s.writer.id;
+          const cur = byModel.get(key) ?? { label: s.writer.label, parts: [] };
+          cur.parts.push(s.text.trim());
+          byModel.set(key, cur);
+        }
+        ensembleResults = [...byModel.entries()].map(([model, v]) => ({
+          model,
+          label: `${v.label} · secciones`,
+          reply: v.parts.join('\n\n'),
+        }));
+      }
+    } else if (strategy === 'split') {
+      // Multi-problema: divide la consulta y responde cada parte en paralelo.
+      const split = await plainCall(
+        cheapest,
+        'Divide la solicitud del operador en sub-preguntas independientes que puedan responderse por separado. Responde SOLO una sub-pregunta por línea, sin numerar ni viñetas. Si la solicitud es una sola cosa, devuélvela tal cual.',
+        `Solicitud:\n${text}\n\nDivídela en hasta ${modeSize} sub-preguntas independientes.`,
+        0.2,
+      );
+      const subs = parseLines(split.text, modeSize);
+      if (subs.length < 2) {
+        const runs = await Promise.all(
+          diverse.map((_, i) => runAgent(agentCandidates(diverse, i, candidates))),
+        );
+        reply = runs[0].reply;
+        usedModel = runs[0].model.id;
+        ensembleResults = runs.map((r) => ({ model: r.model.id, label: r.model.label, reply: r.reply }));
+        mergePending(runs);
+      } else {
+        const runs = await Promise.all(
+          subs.map((q, i) => runAgent(agentCandidates(diverse, i, candidates), q)),
+        );
+        reply = subs.map((q, i) => `**${q}**\n\n${runs[i].reply}`).join('\n\n---\n\n');
+        usedModel = runs[0].model.id;
+        ensembleResults = runs.map((r, i) => ({
+          model: r.model.id,
+          label: `${r.model.label} · ${subs[i].slice(0, 48)}`,
+          reply: r.reply,
+        }));
+        mergePending(runs);
+      }
+    } else {
+      // compare | synthesize: N agentes en paralelo, cada uno con su modelo.
+      const runs = await Promise.all(
+        diverse.map((_, i) => runAgent(agentCandidates(diverse, i, candidates))),
+      );
+      ensembleResults = runs.map((r) => ({
+        model: r.model.id,
+        label: r.model.label,
+        reply: r.reply,
+      }));
+      mergePending(runs);
+      if (strategy === 'synthesize') {
+        // Juez: el modelo más capaz fusiona las mejores partes.
+        const syn = await plainCall(
+          strongest,
+          `Eres el editor jefe de ${assistantName}. Recibes la misma consulta de un operador del panel Gravity Labs respondida por varios modelos. Sintetiza UNA respuesta final: conserva lo correcto, relevante y bien estructurado de cada una, elimina contradicciones y repeticiones, respeta el formato markdown/tablas y el tono de ${assistantName} (profesional y cercano). No menciones que hubo varios modelos ni que estás sintetizando — responde directo como ${assistantName}.`,
+          `Consulta del operador:\n${text}\n\nRespuestas de los modelos:\n${runs
+            .map((r, i) => `### Modelo ${i + 1} (${r.model.label})\n${r.reply}`)
+            .join('\n\n')}\n\nRespuesta final de ${assistantName}:`,
+          0.3,
+        );
+        reply = syn.text;
+        usedModel = syn.model.id;
+      } else {
+        reply = runs[0].reply;
+        usedModel = runs[0].model.id;
+      }
     }
   } catch (err) {
     console.error('Entrophy model error', err);
