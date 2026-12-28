@@ -358,5 +358,35 @@ export async function POST(req: Request) {
     .update({ updated_at: new Date().toISOString() })
     .eq('id', chatId);
 
-  return json({ chat_id: chatId, reply, pending_actions: pendingActions });
+  // Título generado por la IA en la primera respuesta del chat
+  let title: string | null = null;
+  if (!chatIdIn) {
+    try {
+      const t = await ai.models.generateContent({
+        model: MODEL,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Genera un título breve (máximo 8 palabras, en español, sin comillas ni punto final) para esta conversación entre un operador del panel Gravity Labs y su asistente IA.\n\nUsuario: ${text.slice(0, 500)}\n\nAsistente: ${(reply || '').slice(0, 800)}\n\nTítulo:`,
+              },
+            ],
+          },
+        ],
+        config: { temperature: 0.2 },
+      });
+      title = (t.text ?? '')
+        .trim()
+        .replace(/^["'«»\s]+|["'«»\s.]+$/g, '')
+        .slice(0, 80);
+      if (title) {
+        await ctx.supabase.from('entrophy_chats').update({ title }).eq('id', chatId);
+      }
+    } catch {
+      // El título es best-effort; el chat funciona igual con el slice inicial.
+    }
+  }
+
+  return json({ chat_id: chatId, reply, pending_actions: pendingActions, title });
 }
