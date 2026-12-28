@@ -7,7 +7,7 @@
 
 /* Google Fonts loaded via next/font — variables defined in layout.tsx */
 
-@theme inline {
+@theme {
   /* ----- Paleta semántica ----- */
   --color-space-black:    #070b14;
   --color-space-deep:     #0b1020;

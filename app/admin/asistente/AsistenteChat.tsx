@@ -136,6 +136,7 @@ export function AsistenteChat({
         setChats(r.data);
         setChatsError(null);
       } else {
+        console.error('[Entrophy] entrophyListChats falló:', r.error);
         setChatsError(r.error);
       }
     });
