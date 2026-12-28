@@ -829,9 +829,10 @@ function ConversationsSidebar({
             )}
           </div>
         ) : chats.length === 0 ? (
-          <p className="px-2 py-4 text-center text-[11px] text-muted">
-            Sin conversaciones todavía.
-          </p>
+          <div className="px-2 py-4 text-center">
+            <p className="text-[11px] text-muted">Sin conversaciones todavía.</p>
+            <p className="mt-1 text-[10px] text-muted/70">Crea una nueva para empezar</p>
+          </div>
         ) : null}
         {chatsReady && chats.map((c) => (
           <div
