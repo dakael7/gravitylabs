@@ -131,6 +131,11 @@ export default async function LicenciaDetailPage({
               Revocada: {l.revoke_reason}
             </p>
           )}
+          {l.archived_at && (
+            <p className="mt-3 rounded-lg border border-zinc-400/30 bg-zinc-500/10 px-3 py-2 text-xs text-zinc-300">
+              Archivada{l.archive_reason ? `: ${l.archive_reason}` : ''} — {fmtDateTime(l.archived_at)}
+            </p>
+          )}
         </div>
       </section>
 

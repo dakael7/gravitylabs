@@ -9,7 +9,8 @@ export type EffectiveStatus =
   | 'suspended'
   | 'revoked'
   | 'pending_payment'
-  | 'pending';
+  | 'pending'
+  | 'archived';
 export type PaymentCondition = 'cash' | 'credit';
 export type PaymentStatus = 'paid' | 'pending' | 'overdue';
 
@@ -109,6 +110,9 @@ export interface License {
   approved_by?: string | null;
   revoked_by: string | null;
   revoke_reason: string | null;
+  archived_at?: string | null;
+  archived_by?: string | null;
+  archive_reason?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -133,6 +137,7 @@ export const STATUS_LABELS: Record<EffectiveStatus, string> = {
   revoked: 'Revocada',
   pending_payment: 'Pendiente de pago',
   pending: 'Pendiente de aprobación',
+  archived: 'Archivada',
 };
 
 export const STATUS_STYLES: Record<EffectiveStatus, string> = {
@@ -143,6 +148,7 @@ export const STATUS_STYLES: Record<EffectiveStatus, string> = {
   revoked: 'bg-zinc-500/15 text-zinc-400 border-zinc-400/30',
   pending_payment: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30',
   pending: 'bg-violet-500/15 text-violet-300 border-violet-400/30',
+  archived: 'bg-zinc-500/15 text-zinc-400 border-zinc-500/30',
 };
 
 export const ROLE_LABELS: Record<OperatorRole, string> = {
@@ -353,6 +359,8 @@ export const EVENT_LABELS: Record<string, string> = {
   extended: 'Extendida',
   device_activated: 'Dispositivo activado',
   device_deactivated: 'Dispositivo desactivado',
+  archived: 'Archivada',
+  unarchived: 'Desarchivada',
   suspended: 'Suspendida',
   reactivated: 'Reactivada',
   revoked: 'Revocada',

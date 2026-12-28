@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { createClient as createBrowserClient } from '@/app/lib/supabase/client';
 import {
   approveLicense,
+  archiveLicense,
   extendLicense,
   reactivateLicense,
   registerPayment,
@@ -12,6 +13,7 @@ import {
   renewLicense,
   revokeLicense,
   suspendLicense,
+  unarchiveLicense,
 } from '../../actions';
 import { ensureAal2 } from '../../components/totp';
 import { uploadComprobante } from '../../components/upload';
@@ -30,7 +32,17 @@ type Action =
   | 'reactivate'
   | 'revoke'
   | 'payment'
+  | 'archive'
+  | 'unarchive'
   | null;
+
+const ARCHIVE_REASONS = [
+  'Cliente inactivo',
+  'Licencia reemplazada por renovación',
+  'Prueba o demo finalizada',
+  'Registro duplicado',
+  'Otro motivo',
+];
 
 export function LicenseActions({ license, role }: { license: License; role: OperatorRole }) {
   const router = useRouter();
@@ -114,6 +126,15 @@ export function LicenseActions({ license, role }: { license: License; role: Oper
               notes: String(fd.get('notes') ?? '').trim() || undefined,
             });
             break;
+          case 'archive': {
+            const reason = String(fd.get('archive_reason') ?? '').trim();
+            const detail = String(fd.get('archive_detail') ?? '').trim();
+            await archiveLicense(license.id, detail ? `${reason} — ${detail}` : reason);
+            break;
+          }
+          case 'unarchive':
+            await unarchiveLicense(license.id);
+            break;
         }
         close();
         router.refresh();
@@ -132,6 +153,8 @@ export function LicenseActions({ license, role }: { license: License; role: Oper
     suspend: false,
     reactivate: true,
     payment: false,
+    archive: false,
+    unarchive: false,
   };
 
   const TITLES: Record<string, string> = {
@@ -143,6 +166,8 @@ export function LicenseActions({ license, role }: { license: License; role: Oper
     reactivate: 'Reactivar licencia',
     revoke: 'Revocar licencia',
     payment: 'Registrar pago',
+    archive: 'Archivar licencia',
+    unarchive: 'Desarchivar licencia',
   };
 
   return (
@@ -200,6 +225,16 @@ export function LicenseActions({ license, role }: { license: License; role: Oper
       )}
       {license.status === 'revoked' && !isAdmin && (
         <p className="text-sm text-muted">Licencia revocada: un administrador puede renovarla o reactivarla.</p>
+      )}
+      {isAdmin && license.archived_at && (
+        <button type="button" className="btn btn-secondary !py-2 !text-xs" onClick={() => setAction('unarchive')}>
+          Desarchivar
+        </button>
+      )}
+      {isAdmin && !license.archived_at && license.effective_status !== 'pending' && (
+        <button type="button" className="btn btn-secondary !py-2 !text-xs" onClick={() => setAction('archive')}>
+          Archivar
+        </button>
       )}
 
       {action && (
@@ -261,6 +296,30 @@ export function LicenseActions({ license, role }: { license: License; role: Oper
                     <input name="reason" className={inputCls} />
                   </label>
                 </>
+              )}
+              {action === 'archive' && (
+                <>
+                  <p className="text-sm text-muted">
+                    La licencia saldrá de las listas operativas (sigue existiendo y es reversible).
+                  </p>
+                  <label className={labelCls}>
+                    Motivo del archivo *
+                    <select name="archive_reason" required defaultValue={ARCHIVE_REASONS[0]} className={inputCls}>
+                      {ARCHIVE_REASONS.map((r) => (
+                        <option key={r} value={r}>{r}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className={labelCls}>
+                    Detalle (opcional)
+                    <input name="archive_detail" className={inputCls} placeholder="Ej. cliente migró a otro producto" />
+                  </label>
+                </>
+              )}
+              {action === 'unarchive' && (
+                <p className="text-sm text-muted">
+                  La licencia volverá a las listas con su estado real.
+                </p>
               )}
               {(action === 'suspend' || action === 'reactivate' || action === 'revoke') && (
                 <label className={labelCls}>

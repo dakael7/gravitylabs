@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/app/lib/supabase/server';
 import { LogoutButton } from './components/LogoutButton';
+import { ThemeToggle } from './components/ThemeToggle';
 import { EntrophyWidget } from './components/EntrophyWidget';
 import { MainArea } from './components/MainArea';
 import { ROLE_LABELS } from './lib';
@@ -96,7 +97,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           <p className="text-xs text-muted">
             {ROLE_LABELS[operator.role as keyof typeof ROLE_LABELS] ?? operator.role}
           </p>
-          <div className="mt-2">
+          <div className="mt-2 flex items-center gap-1">
+            <ThemeToggle />
             <LogoutButton />
           </div>
         </div>
@@ -113,6 +115,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             <Icon size={14} /> {label}
           </Link>
         ))}
+        <ThemeToggle />
         <LogoutButton />
       </div>
 

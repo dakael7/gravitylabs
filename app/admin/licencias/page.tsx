@@ -19,6 +19,7 @@ const FILTERS: { value: string; label: string }[] = [
   { value: 'pending_payment', label: 'Pendientes de pago' },
   { value: 'suspended', label: 'Suspendidas' },
   { value: 'revoked', label: 'Revocadas' },
+  { value: 'archived', label: 'Archivadas' },
 ];
 
 export default async function LicenciasPage({
@@ -35,7 +36,13 @@ export default async function LicenciasPage({
     .order('created_at', { ascending: false })
     .limit(300);
 
-  if (estado) query = query.eq('effective_status', estado);
+  // Las archivadas no estorban: solo aparecen con el filtro "Archivadas".
+  if (estado === 'archived') {
+    query = query.eq('effective_status', 'archived');
+  } else {
+    query = query.neq('effective_status', 'archived');
+    if (estado) query = query.eq('effective_status', estado);
+  }
   if (q.trim()) {
     query = query.or(
       `license_key.ilike.%${q}%,client_name.ilike.%${q}%,client_rif.ilike.%${q}%`,

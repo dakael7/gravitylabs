@@ -51,8 +51,18 @@ export default function RootLayout({
   return (
     <html
       lang="es"
+      suppressHydrationWarning
       className={`${spaceGrotesk.variable} ${inter.variable} ${jetbrainsMono.variable}`}
     >
+      <head>
+        {/* Tema claro/oscuro: aplica la preferencia guardada antes del primer paint */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "try{var t=localStorage.getItem('gl-theme');document.documentElement.dataset.theme=t||'dark'}catch(e){document.documentElement.dataset.theme='dark'}",
+          }}
+        />
+      </head>
       <body className="min-h-dvh flex flex-col antialiased">
         {children}
         <Analytics />

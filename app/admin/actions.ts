@@ -78,7 +78,9 @@ async function logEvent(
       | 'approved'
       | 'rejected'
       | 'device_activated'
-      | 'device_deactivated';
+      | 'device_deactivated'
+      | 'archived'
+      | 'unarchived';
     payload?: Record<string, unknown>;
     totp?: boolean;
     operatorId?: string;
@@ -560,6 +562,68 @@ export async function revokeLicense(licenseId: string, reason: string) {
     action: 'revoked',
     payload: { reason },
     totp: aal2,
+    operatorId: operator.id,
+  });
+  revalidatePath(`/admin/licencias/${licenseId}`);
+  revalidatePath('/admin/licencias');
+}
+
+// Archiva una licencia inactiva para que no estorbe en las listas
+// operativas. Reversible (unarchiveLicense), solo admin, sin TOTP
+// porque no cambia el estado legal de la licencia.
+export async function archiveLicense(licenseId: string, reason: string) {
+  const { supabase, operator } = await requireAdmin();
+  const clean = reason?.trim();
+  if (!clean) throw new Error('Indica el motivo del archivo');
+
+  const { data: old } = await supabase.from('licenses').select('*').eq('id', licenseId).single();
+  if (!old) throw new Error('Licencia no encontrada');
+  if (old.archived_at) throw new Error('La licencia ya está archivada');
+
+  const { error } = await supabase
+    .from('licenses')
+    .update({
+      archived_at: new Date().toISOString(),
+      archived_by: operator.id,
+      archive_reason: clean,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', licenseId);
+  if (error) throw new Error(error.message);
+
+  await logEvent(supabase, {
+    license_id: licenseId,
+    client_id: old.client_id,
+    action: 'archived',
+    payload: { license_key: old.license_key, reason: clean },
+    operatorId: operator.id,
+  });
+  revalidatePath(`/admin/licencias/${licenseId}`);
+  revalidatePath('/admin/licencias');
+}
+
+export async function unarchiveLicense(licenseId: string) {
+  const { supabase, operator } = await requireAdmin();
+  const { data: old } = await supabase.from('licenses').select('*').eq('id', licenseId).single();
+  if (!old) throw new Error('Licencia no encontrada');
+  if (!old.archived_at) throw new Error('La licencia no está archivada');
+
+  const { error } = await supabase
+    .from('licenses')
+    .update({
+      archived_at: null,
+      archived_by: null,
+      archive_reason: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', licenseId);
+  if (error) throw new Error(error.message);
+
+  await logEvent(supabase, {
+    license_id: licenseId,
+    client_id: old.client_id,
+    action: 'unarchived',
+    payload: { license_key: old.license_key, was_reason: old.archive_reason },
     operatorId: operator.id,
   });
   revalidatePath(`/admin/licencias/${licenseId}`);

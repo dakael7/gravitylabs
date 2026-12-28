@@ -114,6 +114,7 @@ export function AsistenteChat({
   const [actions, setActions] = useState<PendingAction[]>([]);
   const [chats, setChats] = useState<EntrophyChatItem[]>([]);
   const [chatsReady, setChatsReady] = useState(false);
+  const [chatsError, setChatsError] = useState<string | null>(null);
   const [chatId, setChatId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(!compact);
   const [sidebarWidth, setSidebarWidth] = useState(224);
@@ -130,7 +131,13 @@ export function AsistenteChat({
 
   const refreshChats = useCallback(() => {
     entrophyListChats().then((r) => {
-      if (r.ok) setChats(r.data);
+      setChatsReady(true);
+      if (r.ok) {
+        setChats(r.data);
+        setChatsError(null);
+      } else {
+        setChatsError(r.error);
+      }
     });
   }, []);
 
@@ -141,6 +148,8 @@ export function AsistenteChat({
       if (r.ok) {
         setChatId(id);
         setMessages(r.data.messages);
+      } else {
+        setMessages([{ role: 'assistant', text: `⚠️ No se pudo abrir la conversación: ${r.error}` }]);
       }
       setLoadingChat(false);
       if (compact) setSidebarOpen(false);
@@ -152,12 +161,7 @@ export function AsistenteChat({
   // pantalla de bienvenida (chat nuevo); el historial queda en la sidebar.
   useEffect(() => {
     const t = setTimeout(() => {
-      entrophyListChats().then((r) => {
-        if (r.ok) {
-          setChats(r.data);
-          setChatsReady(true);
-        }
-      });
+      refreshChats();
       entrophyGetPrefs().then((r) => {
         if (r.ok) setPrefs(r.data);
       });
@@ -169,7 +173,7 @@ export function AsistenteChat({
         .catch(() => {});
     }, 0);
     return () => clearTimeout(t);
-  }, []);
+  }, [refreshChats]);
 
   // Rota las frases del indicador mientras Entrophy "piensa"
   useEffect(() => {
@@ -426,6 +430,8 @@ export function AsistenteChat({
     <ConversationsSidebar
       chats={chats}
       chatsReady={chatsReady}
+      chatsError={chatsError}
+      onRetry={refreshChats}
       activeId={chatId}
       onSelect={(id) => {
         openChat(id);
@@ -766,6 +772,8 @@ const mdComponents = {
 function ConversationsSidebar({
   chats,
   chatsReady,
+  chatsError,
+  onRetry,
   activeId,
   onSelect,
   onNew,
@@ -774,6 +782,8 @@ function ConversationsSidebar({
 }: {
   chats: EntrophyChatItem[];
   chatsReady: boolean;
+  chatsError?: string | null;
+  onRetry?: () => void;
   activeId: string | null;
   onSelect: (id: string) => void;
   onNew: () => void;
@@ -803,6 +813,20 @@ function ConversationsSidebar({
               <div key={i} className="entrophy-shimmer h-11 w-full" />
             ))}
           </>
+        ) : chatsError ? (
+          <div className="px-2 py-4 text-center">
+            <p className="text-[11px] text-red-300">No se pudieron cargar las conversaciones.</p>
+            <p className="mt-1 text-[10px] text-muted">{chatsError}</p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="mt-2 rounded-lg border border-[#a3b545]/40 px-3 py-1 text-[11px] font-semibold text-[#cfe08a] transition-colors hover:bg-[#a3b545]/10"
+              >
+                Reintentar
+              </button>
+            )}
+          </div>
         ) : chats.length === 0 ? (
           <p className="px-2 py-4 text-center text-[11px] text-muted">
             Sin conversaciones todavía.
