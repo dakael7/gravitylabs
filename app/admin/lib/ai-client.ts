@@ -67,11 +67,11 @@ const MODELS: ModelEntry[] = [
   // --- Tier 1: uso normal del panel ---
   { id: 'gpt-oss-120b', label: 'GPT-OSS 120B (Groq)', provider: 'openai', upstream: 'openai/gpt-oss-120b', tier: 1, cost: 0.15, envKey: 'GROQ_API_KEY', baseURL: 'https://api.groq.com/openai/v1' },
   { id: 'gpt-4o-mini', label: 'GPT-4o mini (OR)', provider: 'openai', upstream: 'openai/gpt-4o-mini', tier: 1, cost: 0.30, envKey: 'OPENROUTER_API_KEY', baseURL: 'https://openrouter.ai/api/v1' },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (OR)', provider: 'openai', upstream: 'google/gemini-2.5-flash', tier: 1, cost: 0.60, envKey: 'OPENROUTER_API_KEY', baseURL: 'https://openrouter.ai/api/v1' },
+  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (OR)', provider: 'openai', upstream: 'google/gemini-3.5-flash', tier: 1, cost: 0.60, envKey: 'OPENROUTER_API_KEY', baseURL: 'https://openrouter.ai/api/v1' },
 
   // --- Tier 2: análisis complejo, decisiones, redacción larga ---
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (OR)', provider: 'openai', upstream: 'google/gemini-2.5-pro', tier: 2, cost: 2.5, envKey: 'OPENROUTER_API_KEY', baseURL: 'https://openrouter.ai/api/v1' },
-  { id: 'claude-sonnet', label: 'Claude Sonnet (OR)', provider: 'openai', upstream: 'anthropic/claude-sonnet-4', tier: 2, cost: 3.0, envKey: 'OPENROUTER_API_KEY', baseURL: 'https://openrouter.ai/api/v1' },
+  { id: 'gemini-3.1-pro', label: 'Gemini 3.1 Pro (OR)', provider: 'openai', upstream: 'google/gemini-3.1-pro-preview', tier: 2, cost: 2.5, envKey: 'OPENROUTER_API_KEY', baseURL: 'https://openrouter.ai/api/v1' },
+  { id: 'claude-sonnet', label: 'Claude Sonnet 4.5 (OR)', provider: 'openai', upstream: 'anthropic/claude-sonnet-4.5', tier: 2, cost: 3.0, envKey: 'OPENROUTER_API_KEY', baseURL: 'https://openrouter.ai/api/v1' },
 ];
 
 function apiKeyFor(m: ModelEntry): string | null {

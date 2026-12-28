@@ -186,6 +186,7 @@ export function AsistenteChat({
     setMessages([]);
     setActions([]);
     setInput('');
+    if (taRef.current) taRef.current.style.height = 'auto';
     if (compact) setSidebarOpen(false);
   }
 
@@ -242,6 +243,7 @@ export function AsistenteChat({
     const startedAt = Date.now();
     if (!regenerate) {
       setInput('');
+      if (taRef.current) taRef.current.style.height = 'auto';
       lastUserText.current = msg;
       setMessages((m) => [...m, { role: 'user' as const, text: msg }]);
     }
@@ -362,6 +364,11 @@ export function AsistenteChat({
   ];
 
   const showEmpty = !loadingChat && messages.length === 0;
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const autoGrow = (el: HTMLTextAreaElement) => {
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
+  };
   const composerForm = (
     <form
       onSubmit={(e) => {
@@ -370,18 +377,29 @@ export function AsistenteChat({
       }}
       className={
         showEmpty
-          ? 'relative z-10 flex w-full gap-2 rounded-3xl border border-[#a3b545]/25 bg-black/40 p-2 backdrop-blur-md'
-          : 'relative z-[1] flex gap-2 border-t border-[#a3b545]/15 p-3'
+          ? 'relative z-10 flex w-full items-end gap-2 rounded-3xl border border-[#a3b545]/25 bg-black/40 p-2 backdrop-blur-md'
+          : 'relative z-[1] flex items-end gap-2 border-t border-[#a3b545]/15 p-3'
       }
     >
-      <input
+      <textarea
+        ref={taRef}
         value={input}
-        onChange={(e) => setInput(e.target.value)}
+        onChange={(e) => {
+          setInput(e.target.value);
+          autoGrow(e.target);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            send();
+          }
+        }}
         placeholder="Pregúntale a Entrophy…"
-        className={inputCls}
+        rows={1}
+        className={`${inputCls} resize-none overflow-hidden py-2 leading-6`}
         disabled={pending}
       />
-      <button type="submit" disabled={pending || !input.trim()} className="btn entrophy-send !px-3 !border-0">
+      <button type="submit" disabled={pending || !input.trim()} className="btn entrophy-send shrink-0 !px-3 !py-2.5 !border-0">
         <Send size={16} />
       </button>
     </form>
@@ -491,8 +509,8 @@ export function AsistenteChat({
 
       {/* Chat */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Header */}
-        <div className="relative z-[1] flex items-center gap-3 border-b border-[#a3b545]/15 px-4 py-3">
+        {/* Header — z sobre el hilo de mensajes para que los dropdowns sean clickeables */}
+        <div className="relative z-[6] flex items-center gap-3 border-b border-[#a3b545]/15 px-4 py-3">
           <button
             type="button"
             onClick={() => setSidebarOpen((s) => !s)}
@@ -563,10 +581,11 @@ export function AsistenteChat({
           )}
           {(!loadingChat && messages.length === 0) || welcomeOut ? (
             <div
-              className={`absolute inset-0 flex flex-col items-center justify-center gap-4 p-4 text-center ${
+              className={`absolute inset-0 overflow-y-auto ${
                 welcomeOut && messages.length > 0 ? 'entrophy-welcome-out' : ''
               }`}
             >
+              <div className="flex min-h-full flex-col items-center justify-center gap-4 p-4 text-center">
               {/* Nebulosas verdes de fondo */}
               <span
                 className="entrophy-nebula entrophy-nebula-g1"
@@ -601,6 +620,7 @@ export function AsistenteChat({
                   ))}
                 </div>
                 {composer}
+              </div>
               </div>
             </div>
           ) : null}
