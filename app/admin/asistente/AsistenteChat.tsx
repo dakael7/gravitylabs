@@ -23,6 +23,7 @@ import {
   entrophyListChats,
   entrophyRenameChat,
   entrophySavePrefs,
+  entrophySetModelChoice,
   type EntrophyChatItem,
   type EntrophyPrefs,
 } from './actions';
@@ -33,6 +34,15 @@ import {
 interface ChatMsg {
   role: 'user' | 'assistant';
   text: string;
+  /** Respuestas alternativas del modo ensayo (2 modelos en paralelo) */
+  ensemble?: { model: string; label: string; reply: string }[];
+}
+
+interface ModelInfo {
+  id: string;
+  label: string;
+  tier: number;
+  cost: number;
 }
 
 interface PendingAction {
@@ -93,6 +103,7 @@ export function AsistenteChat({
   const [freshAnim, setFreshAnim] = useState(false);
   const [loadingChat, setLoadingChat] = useState(false);
   const [thinkIdx, setThinkIdx] = useState(0);
+  const [models, setModels] = useState<ModelInfo[]>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastUserText = useRef<string | null>(null);
 
@@ -129,6 +140,12 @@ export function AsistenteChat({
       entrophyGetPrefs().then((r) => {
         if (r.ok) setPrefs(r.data);
       });
+      fetch('/api/asistente/models')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.models) setModels(d.models as ModelInfo[]);
+        })
+        .catch(() => {});
     }, 0);
     return () => clearTimeout(t);
   }, []);
@@ -185,6 +202,15 @@ export function AsistenteChat({
     void entrophySavePrefs({ feedback_mode: next.feedback_mode });
   }
 
+  const modelChoice = prefs?.model_choice ?? 'auto';
+
+  function changeModel(choice: string) {
+    if (!prefs || choice === modelChoice) return;
+    const next = { ...prefs, model_choice: choice };
+    setPrefs(next);
+    void entrophySetModelChoice(choice);
+  }
+
   function send(text?: string, opts?: { regenerate?: boolean }) {
     const msg = (text ?? input).trim();
     if (!msg || pending) return;
@@ -210,6 +236,11 @@ export function AsistenteChat({
             chat_id: chatId ?? undefined,
             text: msg,
             ...(regenerate ? { regenerate: true } : {}),
+            ...(modelChoice === 'ensemble'
+              ? { mode: 'ensemble' }
+              : modelChoice !== 'auto'
+                ? { model: modelChoice }
+                : {}),
           }),
         });
         const data = await res.json();
@@ -225,7 +256,13 @@ export function AsistenteChat({
         if (data.chat_id) setChatId(data.chat_id);
         if (wasEmpty) setTimeout(() => setFreshAnim(false), 1800);
         setMessages((m) => {
-          const replyMsg = { role: 'assistant' as const, text: data.reply || '…' };
+          const replyMsg = {
+            role: 'assistant' as const,
+            text: data.reply || '…',
+            ...(Array.isArray(data.ensemble) && data.ensemble.length > 1
+              ? { ensemble: data.ensemble as ChatMsg['ensemble'] }
+              : {}),
+          };
           if (!regenerate) return [...m, replyMsg];
           // Regeneración: reemplaza la última respuesta (la que venía enmascarada)
           const copy = [...m];
@@ -458,6 +495,22 @@ export function AsistenteChat({
                 procesando…
               </span>
             )}
+            {models.length > 0 && (
+              <select
+                value={modelChoice}
+                onChange={(e) => changeModel(e.target.value)}
+                title="Modelo de IA — Automático usa el orquestador; Ensayo compara 2 modelos"
+                className="max-w-[10.5rem] cursor-pointer rounded-lg border border-space-border bg-space-deep px-2 py-1.5 text-[11px] text-muted outline-none transition-colors hover:text-bone focus:border-[#a3b545]"
+              >
+                <option value="auto">Automático</option>
+                <option value="ensemble">Ensayo · 2 modelos</option>
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            )}
             {prefs && (
               <button
                 type="button"
@@ -540,31 +593,56 @@ export function AsistenteChat({
             </div>
           ) : null}
           {messages.map((m, i) => (
-            <div
-              key={i}
-              className={`flex ${m.role === 'user' ? 'justify-end entrophy-msg-user' : 'justify-start entrophy-msg-ai-in'}`}
-            >
+            <div key={i} className="space-y-2">
               <div
-                className={`max-w-[90%] rounded-[1.75rem] px-4 py-2.5 text-sm leading-relaxed ${
-                  m.role === 'user'
-                    ? `whitespace-pre-wrap bg-indigo-primary/25 text-bone ${
-                        i === 0 && freshAnim ? 'entrophy-extend-right' : ''
-                      }`
-                    : `entrophy-msg-ai text-bone ${
-                        i === 1 && freshAnim ? 'entrophy-extend-left' : ''
-                      }`
-                }`}
+                className={`flex ${m.role === 'user' ? 'justify-end entrophy-msg-user' : 'justify-start entrophy-msg-ai-in'}`}
               >
-                {m.role === 'user' ? (
-                  m.text
-                ) : (
-                  <div className="entrophy-md">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
-                      {m.text}
-                    </ReactMarkdown>
-                  </div>
-                )}
+                <div
+                  className={`max-w-[90%] rounded-[1.75rem] px-4 py-2.5 text-sm leading-relaxed ${
+                    m.role === 'user'
+                      ? `whitespace-pre-wrap bg-indigo-primary/25 text-bone ${
+                          i === 0 && freshAnim ? 'entrophy-extend-right' : ''
+                        }`
+                      : `entrophy-msg-ai text-bone ${
+                          i === 1 && freshAnim ? 'entrophy-extend-left' : ''
+                        }`
+                  }`}
+                >
+                  {m.role === 'user' ? (
+                    m.text
+                  ) : (
+                    <div className="entrophy-md">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
+                        {m.text}
+                      </ReactMarkdown>
+                    </div>
+                  )}
+                </div>
               </div>
+
+              {/* Modo ensayo: respuestas alternativas de otros modelos */}
+              {m.role === 'assistant' && m.ensemble && (
+                <div className="ml-1 space-y-2 border-l-2 border-[#a3b545]/25 pl-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+                    Ensayo — mismo mensaje, otros modelos
+                  </p>
+                  {m.ensemble.map((alt) => (
+                    <div
+                      key={alt.model}
+                      className="rounded-2xl border border-space-border bg-space-deep/60 px-4 py-3"
+                    >
+                      <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-[#cfe08a]">
+                        {alt.label}
+                      </p>
+                      <div className="entrophy-md text-sm leading-relaxed text-bone">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
+                          {alt.reply}
+                        </ReactMarkdown>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
 

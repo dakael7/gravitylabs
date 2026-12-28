@@ -125,6 +125,8 @@ export interface EntrophyPrefs {
   verbosity: 'concisa' | 'equilibrada' | 'detallada';
   custom_instructions: string;
   feedback_mode: boolean;
+  /** 'auto' | 'ensemble' | id de modelo del registry (ai-client.ts) */
+  model_choice: string;
 }
 
 const PREFS_DEFAULT: EntrophyPrefs = {
@@ -133,6 +135,7 @@ const PREFS_DEFAULT: EntrophyPrefs = {
   verbosity: 'equilibrada',
   custom_instructions: '',
   feedback_mode: false,
+  model_choice: 'auto',
 };
 
 export async function entrophyGetPrefs(): Promise<Result<EntrophyPrefs>> {
@@ -144,7 +147,7 @@ export async function entrophyGetPrefs(): Promise<Result<EntrophyPrefs>> {
     if (!user) return { ok: false, error: 'No autenticado' };
     const { data } = await supabase
       .from('entrophy_prefs')
-      .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode')
+      .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode, model_choice')
       .eq('operator_id', user.id)
       .maybeSingle();
     return ok(data ? { ...PREFS_DEFAULT, ...data } : PREFS_DEFAULT);
@@ -171,16 +174,44 @@ export async function entrophySavePrefs(prefs: Partial<EntrophyPrefs>): Promise<
         : PREFS_DEFAULT.verbosity,
       custom_instructions: String(prefs.custom_instructions ?? '').slice(0, 2000),
       feedback_mode: prefs.feedback_mode === true,
+      model_choice: typeof prefs.model_choice === 'string' && prefs.model_choice.trim()
+        ? prefs.model_choice.trim().slice(0, 60)
+        : PREFS_DEFAULT.model_choice,
     };
 
     const { data, error } = await supabase
       .from('entrophy_prefs')
       .upsert({ operator_id: user.id, ...clean, updated_at: new Date().toISOString() })
-      .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode')
+      .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode, model_choice')
       .single();
     if (error) throw error;
     revalidatePath('/admin/asistente');
     return ok({ ...PREFS_DEFAULT, ...data });
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+// Cambio rápido de modelo/orquestación sin tocar el resto de prefs.
+// choice: 'auto' | 'ensemble' | id de modelo del registry.
+export async function entrophySetModelChoice(choice: string): Promise<Result<{ model_choice: string }>> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: 'No autenticado' };
+
+    const clean = choice.trim().slice(0, 60) || 'auto';
+    const { error } = await supabase
+      .from('entrophy_prefs')
+      .upsert({
+        operator_id: user.id,
+        model_choice: clean,
+        updated_at: new Date().toISOString(),
+      });
+    if (error) throw error;
+    return ok({ model_choice: clean });
   } catch (e) {
     return fail(e);
   }

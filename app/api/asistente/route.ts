@@ -11,6 +11,7 @@ import {
   chatComplete,
   cheapestModel,
   pickModel,
+  type ModelEntry,
   type NeutralMessage,
   type ToolSpec,
 } from '@/app/admin/lib/ai-client';
@@ -243,7 +244,7 @@ export async function POST(req: Request) {
   // instrucciones propias y modo feedback)
   const { data: prefs } = await ctx.supabase
     .from('entrophy_prefs')
-    .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode')
+    .select('assistant_name, tone, verbosity, custom_instructions, feedback_mode, model_choice')
     .eq('operator_id', ctx.operator.id)
     .maybeSingle();
   const assistantName = prefs?.assistant_name?.trim() || 'Entrophy';
@@ -274,11 +275,16 @@ export async function POST(req: Request) {
   const systemInstruction =
     SYSTEM_PROMPT.replaceAll('{{NAME}}', assistantName) + identity + memoryBlock + prefsBlock;
 
-  // Orquestador multi-modelo: `body.model` permite forzar uno (futuro IDE);
-  // si no, pickModel clasifica el mensaje y ordena candidatos por costo.
+  // Orquestador multi-modelo.
+  // Prioridad: body.model explícito (IDE/futuro) > prefs.model_choice
+  // ('ensemble' o id concreto) > 'auto' (el orquestador clasifica y elige).
   const toolSpecs = TOOL_DECLARATIONS as unknown as ToolSpec[];
-  const requestedModel = typeof body.model === 'string' ? body.model : null;
-  const candidates = pickModel(text, requestedModel);
+  const prefChoice = (prefs?.model_choice ?? 'auto').trim() || 'auto';
+  const bodyModel = typeof body.model === 'string' ? body.model.trim() : '';
+  const ensemble = body.mode === 'ensemble' || prefChoice === 'ensemble';
+  const explicitModel =
+    bodyModel || (prefChoice !== 'auto' && prefChoice !== 'ensemble' ? prefChoice : '');
+  const candidates = pickModel(text, explicitModel || null);
   if (!candidates.length) {
     return json(
       { error: 'Entrophy no está configurado: falta una API key de IA en el servidor (GEMINI_API_KEY, OPENROUTER_API_KEY o GROQ_API_KEY).' },
@@ -286,19 +292,33 @@ export async function POST(req: Request) {
     );
   }
 
-  const pendingActions: { name: string; args: Record<string, unknown>; summary: string }[] = [];
-  let reply = '';
-  let usedModel = candidates[0].id;
+  interface PendingAction {
+    name: string;
+    args: Record<string, unknown>;
+    summary: string;
+  }
+  interface AgentRun {
+    reply: string;
+    pendingActions: PendingAction[];
+    model: ModelEntry;
+  }
 
-  try {
+  // Un ciclo completo de agente: hasta 6 pasos de tool-calling.
+  // Cada corrida recibe su propia copia de los mensajes (el loop los muta).
+  async function runAgent(cands: ModelEntry[]): Promise<AgentRun> {
+    const msgs = structuredClone(messages) as NeutralMessage[];
+    const pending: PendingAction[] = [];
+    let reply = '';
+    let used = cands[0];
+
     for (let step = 0; step < 6; step++) {
-      const { result, model } = await chatComplete(candidates, {
+      const { result, model } = await chatComplete(cands, {
         system: systemInstruction,
-        messages,
+        messages: msgs,
         tools: toolSpecs,
         temperature: 0.4,
       });
-      usedModel = model.id;
+      used = model;
       const calls = result.toolCalls;
 
       if (!calls.length) {
@@ -306,8 +326,7 @@ export async function POST(req: Request) {
         break;
       }
 
-      // Registrar la respuesta del modelo con sus function calls
-      messages.push({
+      msgs.push({
         role: 'assistant',
         text: result.text || undefined,
         toolCalls: calls,
@@ -329,7 +348,7 @@ export async function POST(req: Request) {
           } catch {
             // summary es best-effort
           }
-          pendingActions.push({ name: call.name, args: call.args ?? {}, summary });
+          pending.push({ name: call.name, args: call.args ?? {}, summary });
           toolResults.push({
             name: call.name,
             response: {
@@ -343,16 +362,16 @@ export async function POST(req: Request) {
 
         try {
           const executor = READ_TOOLS[call.name] ?? SAFE_ACTIONS[call.name];
-          const result2 = await executor(call.args ?? {}, toolCtx);
+          const toolResult = await executor(call.args ?? {}, toolCtx);
           // Datos sensibles enmascarados → ofrecer verificación TOTP
           const needsTotp =
-            result2 !== null &&
-            typeof result2 === 'object' &&
-            NEEDS_TOTP in (result2 as Record<string, unknown>);
-          if (needsTotp && result2 && typeof result2 === 'object') {
-            delete (result2 as Record<string, unknown>)[NEEDS_TOTP];
-            if (!pendingActions.some((p) => p.name === 'ver_datos_sensibles')) {
-              pendingActions.push({
+            toolResult !== null &&
+            typeof toolResult === 'object' &&
+            NEEDS_TOTP in (toolResult as Record<string, unknown>);
+          if (needsTotp && toolResult && typeof toolResult === 'object') {
+            delete (toolResult as Record<string, unknown>)[NEEDS_TOTP];
+            if (!pending.some((p) => p.name === 'ver_datos_sensibles')) {
+              pending.push({
                 name: 'ver_datos_sensibles',
                 args: {},
                 summary:
@@ -360,7 +379,7 @@ export async function POST(req: Request) {
               });
             }
           }
-          toolResults.push({ name: call.name, response: { result: result2 ?? { ok: true } } });
+          toolResults.push({ name: call.name, response: { result: toolResult ?? { ok: true } } });
         } catch (err) {
           toolResults.push({
             name: call.name,
@@ -368,7 +387,48 @@ export async function POST(req: Request) {
           });
         }
       }
-      messages.push({ role: 'tool', calls: toolResults });
+      msgs.push({ role: 'tool', calls: toolResults });
+    }
+    return { reply, pendingActions: pending, model: used };
+  }
+
+  let reply = '';
+  let usedModel = '';
+  let ensembleResults:
+    | { model: string; label: string; reply: string }[]
+    | undefined;
+  const pendingActions: PendingAction[] = [];
+  const seenActions = new Set<string>();
+
+  try {
+    if (ensemble) {
+      // Ensayo: dos modelos en paralelo, priorizando providers distintos
+      // para comparar respuestas realmente diferentes.
+      const alt =
+        candidates.find((c) => c.provider !== candidates[0].provider) ??
+        candidates[1];
+      const secondary = alt
+        ? [alt, ...candidates.filter((c) => c !== alt)]
+        : candidates;
+      const [runA, runB] = await Promise.all([runAgent(candidates), runAgent(secondary)]);
+      reply = runA.reply;
+      usedModel = runA.model.id;
+      ensembleResults = [
+        { model: runA.model.id, label: runA.model.label, reply: runA.reply },
+        { model: runB.model.id, label: runB.model.label, reply: runB.reply },
+      ];
+      for (const p of [...runA.pendingActions, ...runB.pendingActions]) {
+        const key = `${p.name}:${JSON.stringify(p.args)}`;
+        if (!seenActions.has(key)) {
+          seenActions.add(key);
+          pendingActions.push(p);
+        }
+      }
+    } else {
+      const run = await runAgent(candidates);
+      reply = run.reply;
+      usedModel = run.model.id;
+      pendingActions.push(...run.pendingActions);
     }
   } catch (err) {
     console.error('Entrophy model error', err);
@@ -418,5 +478,12 @@ export async function POST(req: Request) {
     }
   }
 
-  return json({ chat_id: chatId, reply, pending_actions: pendingActions, title, model: usedModel });
+  return json({
+    chat_id: chatId,
+    reply,
+    pending_actions: pendingActions,
+    title,
+    model: usedModel,
+    ...(ensembleResults ? { ensemble: ensembleResults } : {}),
+  });
 }
