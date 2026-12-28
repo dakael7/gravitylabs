@@ -16,6 +16,7 @@ import {
   PanelLeftOpen,
   PenLine,
   Pencil,
+  Rocket,
   Send,
   Settings,
   ShieldCheck,
@@ -24,6 +25,7 @@ import {
   Trash2,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   entrophyDeleteChat,
@@ -64,6 +66,15 @@ interface PendingAction {
 }
 
 const ACCENT_LIGHT = '#cfe08a';
+const PREFS_FALLBACK: EntrophyPrefs = {
+  assistant_name: 'Entrophy',
+  tone: 'profesional',
+  verbosity: 'equilibrada',
+  custom_instructions: '',
+  feedback_mode: false,
+  model_choice: 'auto',
+  orchestra_strategy: 'compare',
+};
 const THINKING = [
   'Pensando…',
   'Cristalizando ideas…',
@@ -218,16 +229,14 @@ export function AsistenteChat({
   const strategy = prefs?.orchestra_strategy ?? 'compare';
 
   function changeModel(choice: string) {
-    if (!prefs || choice === modelChoice) return;
-    const next = { ...prefs, model_choice: choice };
-    setPrefs(next);
+    if (choice === modelChoice) return;
+    setPrefs((p) => ({ ...(p ?? PREFS_FALLBACK), model_choice: choice }));
     void entrophySetModelChoice(choice);
   }
 
   function changeStrategy(s: string) {
-    if (!prefs || s === strategy) return;
-    const next = { ...prefs, orchestra_strategy: s };
-    setPrefs(next);
+    if (s === strategy) return;
+    setPrefs((p) => ({ ...(p ?? PREFS_FALLBACK), orchestra_strategy: s }));
     void entrophySetStrategy(s);
   }
 
@@ -1069,15 +1078,21 @@ function ModelPicker({
 
   const currentLabel =
     value === 'auto'
-      ? 'Automático'
-      : value === 'ensemble'
-        ? 'Ensayo · 2'
-        : value === 'orchestra'
-          ? 'Orquesta · 4'
-          : (models.find((m) => m.id === value)?.label ?? 'Automático');
+      ? 'Equilibrado'
+      : value === 'fast'
+        ? 'Rápido'
+        : value === 'max'
+          ? 'Max'
+          : value === 'ensemble'
+            ? 'Ensayo · 2'
+            : value === 'orchestra'
+              ? 'Orquesta · 4'
+              : (models.find((m) => m.id === value)?.label ?? 'Equilibrado');
 
   const options: { id: string; label: string; desc: string; meta?: string }[] = [
-    { id: 'auto', label: 'Automático', desc: 'El orquestador elige el modelo más barato capaz' },
+    { id: 'fast', label: 'Rápido', desc: 'El modelo más barato y veloz disponible', meta: '⚡' },
+    { id: 'auto', label: 'Equilibrado', desc: 'El orquestador elige calidad/precio según la consulta' },
+    { id: 'max', label: 'Max', desc: 'El modelo más capaz disponible, sin escatimar', meta: '★★★' },
     { id: 'ensemble', label: 'Ensayo · 2 modelos', desc: 'Dos modelos responden en paralelo', meta: '×2 costo' },
     { id: 'orchestra', label: 'Orquesta · 4 modelos', desc: 'Cuatro modelos coordinados con estrategias', meta: '×4 costo' },
     ...models.map((m) => ({
@@ -1138,6 +1153,10 @@ function ModelPicker({
                       <Sparkles size={13} />
                     ) : o.id === 'orchestra' ? (
                       <Layers size={13} />
+                    ) : o.id === 'fast' ? (
+                      <Zap size={13} />
+                    ) : o.id === 'max' ? (
+                      <Rocket size={13} />
                     ) : (
                       <Cpu size={13} />
                     )}

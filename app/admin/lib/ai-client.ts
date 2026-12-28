@@ -104,14 +104,31 @@ function classify(text: string): 0 | 1 | 2 {
   return 1;
 }
 
-/** Candidatos ordenados: primero los del tier pedido, luego tiers superiores por costo. */
-export function pickModel(text: string, requested?: string | null): ModelEntry[] {
+/**
+ * Candidatos ordenados según el modo de ruteo:
+ *  - 'fast': modelos tier 0 (más baratos/veloces) primero
+ *  - 'max':  modelos tier 2 (más capaces) primero
+ *  - default ('balanced'): clasifica el mensaje y equilibra costo/calidad
+ */
+export function pickModel(
+  text: string,
+  requested?: string | null,
+  route?: 'fast' | 'max' | null,
+): ModelEntry[] {
   const avail = availableModels();
   if (!avail.length) return [];
   if (requested) {
     const m = findModel(requested);
     if (m && apiKeyFor(m)) return [m];
     // fallback silencioso si el id pedido no está disponible
+  }
+  if (route === 'fast') {
+    const cheap = avail.filter((m) => m.tier === 0).sort((a, b) => a.cost - b.cost);
+    const rest = avail.filter((m) => m.tier > 0).sort((a, b) => a.cost - b.cost);
+    return [...cheap, ...rest];
+  }
+  if (route === 'max') {
+    return [...avail].sort((a, b) => b.tier - a.tier || b.cost - a.cost);
   }
   const tier = classify(text);
   const sameTier = avail.filter((m) => m.tier === tier).sort((a, b) => a.cost - b.cost);

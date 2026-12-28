@@ -295,14 +295,23 @@ export async function POST(req: Request) {
     ['compare', 'synthesize', 'refine', 'sections', 'split'].includes(bodyStrategy)
       ? bodyStrategy
       : ((prefs?.orchestra_strategy as string | undefined) ?? 'compare');
+  // Modo de ruteo: 'fast' (más barato/veloz), 'max' (más capaz) o
+  // equilibrado por defecto. body.route tiene prioridad sobre la pref.
+  const routeMode =
+    body.route === 'fast' || body.route === 'max'
+      ? body.route
+      : prefChoice === 'fast' || prefChoice === 'max'
+        ? prefChoice
+        : null;
   const explicitModel =
     bodyModel ||
-    (prefChoice !== 'auto' && prefChoice !== 'ensemble' && prefChoice !== 'orchestra'
+    (prefChoice !== 'auto' &&
+    !['ensemble', 'orchestra', 'fast', 'max'].includes(prefChoice)
       ? prefChoice
       : '');
   // Un modelo explícito siempre gana: el orquestador no aplica.
   const modeSize = explicitModel ? 0 : modeChoice === 'orchestra' ? 4 : modeChoice === 'ensemble' ? 2 : 0;
-  const candidates = pickModel(text, explicitModel || null);
+  const candidates = pickModel(text, explicitModel || null, routeMode);
   if (!candidates.length) {
     return json(
       { error: 'Entrophy no está configurado: falta una API key de IA en el servidor (GEMINI_API_KEY, OPENROUTER_API_KEY o GROQ_API_KEY).' },
