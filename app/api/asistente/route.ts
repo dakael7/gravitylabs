@@ -1,4 +1,3 @@
-import { GoogleGenAI, type Content, type FunctionDeclaration } from '@google/genai';
 import { createClient } from '@/app/lib/supabase/server';
 import {
   ALL_TOOL_NAMES,
@@ -8,6 +7,13 @@ import {
   TOOL_DECLARATIONS,
   type ToolContext,
 } from '@/app/admin/lib/ai-tools';
+import {
+  chatComplete,
+  cheapestModel,
+  pickModel,
+  type NeutralMessage,
+  type ToolSpec,
+} from '@/app/admin/lib/ai-client';
 import { ROLE_LABELS } from '@/app/admin/lib';
 import { NEEDS_TOTP } from '@/app/admin/lib/ai-tools';
 import { authedCtx } from './shared';
@@ -19,8 +25,6 @@ import { authedCtx } from './shared';
 // La IA (Entrophy) consulta datos del panel y ejecuta acciones.
 // Las acciones críticas NO se ejecutan aquí: se devuelven como
 // `pending_actions` y el cliente las confirma con código TOTP.
-
-const MODEL = process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite';
 
 const SYSTEM_PROMPT = `Eres {{NAME}}, el asistente IA de Gravity Labs — un ERP de licenciamiento de software.
 
@@ -88,9 +92,6 @@ async function ensureAal2Server(
 }
 
 export async function POST(req: Request) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return json({ error: 'Entrophy no está configurado: falta GEMINI_API_KEY en el servidor.' }, 503);
-
   const ctx = await authedCtx(req);
   if ('error' in ctx) return ctx.error;
 
@@ -195,18 +196,26 @@ export async function POST(req: Request) {
   const elevated = !!sensitiveUntil && new Date(sensitiveUntil).getTime() > Date.now();
   const toolCtx: ToolContext = { ...toolCtxBase, elevated };
 
-  // Historial reciente → contents de Gemini
+  // Historial reciente → mensajes neutros (el cliente los convierte
+  // al formato de cada provider)
   const { data: history } = await ctx.supabase
     .from('entrophy_messages')
     .select('role, text')
     .eq('chat_id', chatId)
     .order('created_at', { ascending: true })
     .limit(40);
-  const contents: Content[] = (history ?? []).map((m) => ({
-    role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: m.text }],
-  }));
-  contents.push({ role: 'user', parts: [{ text }] });
+  const messages: NeutralMessage[] = (history ?? []).map((m) =>
+    m.role === 'assistant'
+      ? { role: 'assistant' as const, text: m.text }
+      : { role: 'user' as const, text: m.text },
+  );
+  // El historial no incluye el mensaje actual (se consulta antes de
+  // persistirlo). En `regenerate` el último user del historial ya es
+  // esta misma consulta — no duplicarlo.
+  const lastMsg = messages[messages.length - 1];
+  if (!(regenerate && lastMsg?.role === 'user' && lastMsg.text === text)) {
+    messages.push({ role: 'user', text });
+  }
 
   // Persistir el mensaje del usuario (salvo en regeneraciones)
   if (!regenerate) {
@@ -265,45 +274,49 @@ export async function POST(req: Request) {
   const systemInstruction =
     SYSTEM_PROMPT.replaceAll('{{NAME}}', assistantName) + identity + memoryBlock + prefsBlock;
 
-  const ai = new GoogleGenAI({ apiKey });
+  // Orquestador multi-modelo: `body.model` permite forzar uno (futuro IDE);
+  // si no, pickModel clasifica el mensaje y ordena candidatos por costo.
+  const toolSpecs = TOOL_DECLARATIONS as unknown as ToolSpec[];
+  const requestedModel = typeof body.model === 'string' ? body.model : null;
+  const candidates = pickModel(text, requestedModel);
+  if (!candidates.length) {
+    return json(
+      { error: 'Entrophy no está configurado: falta una API key de IA en el servidor (GEMINI_API_KEY, OPENROUTER_API_KEY o GROQ_API_KEY).' },
+      503,
+    );
+  }
 
   const pendingActions: { name: string; args: Record<string, unknown>; summary: string }[] = [];
   let reply = '';
+  let usedModel = candidates[0].id;
 
   try {
     for (let step = 0; step < 6; step++) {
-      const response = await ai.models.generateContent({
-        model: MODEL,
-        contents,
-        config: {
-          systemInstruction,
-          tools: [{ functionDeclarations: TOOL_DECLARATIONS as unknown as FunctionDeclaration[] }],
-          temperature: 0.4,
-        },
+      const { result, model } = await chatComplete(candidates, {
+        system: systemInstruction,
+        messages,
+        tools: toolSpecs,
+        temperature: 0.4,
       });
-
-      const calls =
-        (response as { functionCalls?: { name: string; args?: Record<string, unknown> }[] }).functionCalls ??
-        (response.candidates?.[0]?.content?.parts ?? [])
-          .filter((p) => 'functionCall' in p && p.functionCall)
-          .map((p) => {
-            const fc = (p as { functionCall: { name: string; args?: Record<string, unknown> } }).functionCall;
-            return { name: fc.name, args: fc.args ?? {} };
-          });
+      usedModel = model.id;
+      const calls = result.toolCalls;
 
       if (!calls.length) {
-        reply = response.text ?? '';
+        reply = result.text;
         break;
       }
 
-      // Registrar la respuesta del modelo (incluye sus functionCall parts)
-      const modelParts = response.candidates?.[0]?.content?.parts ?? [];
-      contents.push({ role: 'model', parts: modelParts });
+      // Registrar la respuesta del modelo con sus function calls
+      messages.push({
+        role: 'assistant',
+        text: result.text || undefined,
+        toolCalls: calls,
+      });
 
-      const fnParts: { functionResponse: { name: string; response: Record<string, unknown> } }[] = [];
+      const toolResults: { name: string; response: Record<string, unknown> }[] = [];
       for (const call of calls) {
         if (!ALL_TOOL_NAMES.has(call.name)) {
-          fnParts.push({ functionResponse: { name: call.name, response: { error: 'Herramienta desconocida' } } });
+          toolResults.push({ name: call.name, response: { error: 'Herramienta desconocida' } });
           continue;
         }
 
@@ -317,14 +330,12 @@ export async function POST(req: Request) {
             // summary es best-effort
           }
           pendingActions.push({ name: call.name, args: call.args ?? {}, summary });
-          fnParts.push({
-            functionResponse: {
-              name: call.name,
-              response: {
-                status: 'pending_confirmation',
-                message:
-                  'Acción crítica: NO se ha ejecutado. Se le mostró al usuario una tarjeta de confirmación donde debe ingresar su código TOTP. Explícale que confirme la acción propuesta.',
-              },
+          toolResults.push({
+            name: call.name,
+            response: {
+              status: 'pending_confirmation',
+              message:
+                'Acción crítica: NO se ha ejecutado. Se le mostró al usuario una tarjeta de confirmación donde debe ingresar su código TOTP. Explícale que confirme la acción propuesta.',
             },
           });
           continue;
@@ -332,14 +343,14 @@ export async function POST(req: Request) {
 
         try {
           const executor = READ_TOOLS[call.name] ?? SAFE_ACTIONS[call.name];
-          const result = await executor(call.args ?? {}, toolCtx);
+          const result2 = await executor(call.args ?? {}, toolCtx);
           // Datos sensibles enmascarados → ofrecer verificación TOTP
           const needsTotp =
-            result !== null &&
-            typeof result === 'object' &&
-            NEEDS_TOTP in (result as Record<string, unknown>);
-          if (needsTotp && result && typeof result === 'object') {
-            delete (result as Record<string, unknown>)[NEEDS_TOTP];
+            result2 !== null &&
+            typeof result2 === 'object' &&
+            NEEDS_TOTP in (result2 as Record<string, unknown>);
+          if (needsTotp && result2 && typeof result2 === 'object') {
+            delete (result2 as Record<string, unknown>)[NEEDS_TOTP];
             if (!pendingActions.some((p) => p.name === 'ver_datos_sensibles')) {
               pendingActions.push({
                 name: 'ver_datos_sensibles',
@@ -349,20 +360,18 @@ export async function POST(req: Request) {
               });
             }
           }
-          fnParts.push({ functionResponse: { name: call.name, response: { result: result ?? { ok: true } } } });
+          toolResults.push({ name: call.name, response: { result: result2 ?? { ok: true } } });
         } catch (err) {
-          fnParts.push({
-            functionResponse: {
-              name: call.name,
-              response: { error: err instanceof Error ? err.message : 'Error ejecutando la herramienta' },
-            },
+          toolResults.push({
+            name: call.name,
+            response: { error: err instanceof Error ? err.message : 'Error ejecutando la herramienta' },
           });
         }
       }
-      contents.push({ role: 'user', parts: fnParts });
+      messages.push({ role: 'tool', calls: toolResults });
     }
   } catch (err) {
-    console.error('Entrophy Gemini error', err);
+    console.error('Entrophy model error', err);
     const detail = err instanceof Error ? err.message : String(err);
     return json({ error: 'Entrophy no pudo responder. Intenta de nuevo.', detail }, 502);
   }
@@ -379,27 +388,28 @@ export async function POST(req: Request) {
     .eq('id', chatId);
 
   // Título generado por la IA en la primera respuesta del chat
+  // (siempre con el modelo más barato disponible)
   let title: string | null = null;
   if (!chatIdIn) {
     try {
-      const t = await ai.models.generateContent({
-        model: MODEL,
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: `Genera un título breve (máximo 8 palabras, en español, sin comillas ni punto final) para esta conversación entre un operador del panel Gravity Labs y su asistente IA.\n\nUsuario: ${text.slice(0, 500)}\n\nAsistente: ${(reply || '').slice(0, 800)}\n\nTítulo:`,
-              },
-            ],
-          },
-        ],
-        config: { temperature: 0.2 },
-      });
-      title = (t.text ?? '')
-        .trim()
-        .replace(/^["'«»\s]+|["'«»\s.]+$/g, '')
-        .slice(0, 80);
+      const cheap = cheapestModel();
+      if (cheap) {
+        const { result: t } = await chatComplete([cheap], {
+          system: 'Eres un generador de títulos. Respondes solo con el título, sin comillas ni puntuación final.',
+          messages: [
+            {
+              role: 'user',
+              text: `Genera un título breve (máximo 8 palabras, en español) para esta conversación entre un operador del panel Gravity Labs y su asistente IA.\n\nUsuario: ${text.slice(0, 500)}\n\nAsistente: ${(reply || '').slice(0, 800)}\n\nTítulo:`,
+            },
+          ],
+          tools: [],
+          temperature: 0.2,
+        });
+        title = (t.text ?? '')
+          .trim()
+          .replace(/^["'«»\s]+|["'«»\s.]+$/g, '')
+          .slice(0, 80);
+      }
       if (title) {
         await ctx.supabase.from('entrophy_chats').update({ title }).eq('id', chatId);
       }
@@ -408,5 +418,5 @@ export async function POST(req: Request) {
     }
   }
 
-  return json({ chat_id: chatId, reply, pending_actions: pendingActions, title });
+  return json({ chat_id: chatId, reply, pending_actions: pendingActions, title, model: usedModel });
 }
