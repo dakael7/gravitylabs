@@ -1889,7 +1889,14 @@ body {
     0 0 54px rgba(84, 217, 255, 0.10);
   transition: border-color 0.25s ease, box-shadow 0.3s ease;
 }
-/* Feixe de luz que orbita el borde (solo en la píldora de bienvenida) */
+/* Feixe de luz que recorre el borde (solo en la píldora de bienvenida).
+   Se anima el ÁNGULO del conic-gradient (no el elemento), así el anillo
+   no rota sobre su eje: la luz orbita alrededor del borde. */
+@property --entrophy-beam-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
 .entrophy-composer-pill::before {
   content: '';
   position: absolute;
@@ -1897,7 +1904,7 @@ body {
   border-radius: inherit;
   padding: 1.5px;
   background: conic-gradient(
-    from 0deg,
+    from var(--entrophy-beam-angle, 0deg),
     transparent 0%,
     rgba(163, 181, 69, 0.95) 10%,
     rgba(84, 217, 255, 0.75) 24%,
@@ -1918,7 +1925,7 @@ body {
   animation: entrophy-composer-spin 3.4s linear infinite;
 }
 @keyframes entrophy-composer-spin {
-  to { transform: rotate(360deg); }
+  to { --entrophy-beam-angle: 360deg; }
 }
 
 /* Handle de redimensión de la sidebar */
