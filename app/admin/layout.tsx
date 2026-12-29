@@ -20,25 +20,23 @@ import { createClient } from '@/app/lib/supabase/server';
 import { LogoutButton } from './components/LogoutButton';
 import { ThemeToggle } from './components/ThemeToggle';
 import { MainArea } from './components/MainArea';
-import { MobileBottomNav } from './components/MobileBottomNav';
-import { EntrophyFastChat } from './components/EntrophyFastChat';
 import { ROLE_LABELS } from './lib';
 
 
-const NAV: { href: string; label: string; icon: LucideIcon; iconName: string; adminOnly?: boolean }[] = [
-  { href: '/admin', label: 'Panel', icon: LayoutDashboard, iconName: 'LayoutDashboard' },
-  { href: '/admin/asistente', label: 'Entrophy', icon: Sparkles, iconName: 'Sparkles' },
-  { href: '/admin/clientes', label: 'Clientes', icon: Users, iconName: 'Users' },
-  { href: '/admin/licencias', label: 'Licencias', icon: KeyRound, iconName: 'KeyRound' },
-  { href: '/admin/cotizaciones', label: 'Cotizaciones', icon: FileText, iconName: 'FileText' },
-  { href: '/admin/workspace', label: 'Workspace', icon: MessagesSquare, iconName: 'MessagesSquare' },
-  { href: '/admin/cobranza', label: 'Cobranza', icon: Receipt, iconName: 'Receipt' },
-  { href: '/admin/dispositivos', label: 'Dispositivos', icon: MonitorSmartphone, iconName: 'MonitorSmartphone' },
-  { href: '/admin/productos', label: 'Productos', icon: Package, iconName: 'Package' },
-  { href: '/admin/reportes', label: 'Reportes', icon: BarChart3, iconName: 'BarChart3', adminOnly: true },
-  { href: '/admin/api-keys', label: 'API de validación', icon: KeySquare, iconName: 'KeySquare', adminOnly: true },
-  { href: '/admin/operadores', label: 'Operadores', icon: UserCog, iconName: 'UserCog', adminOnly: true },
-  { href: '/admin/perfil', label: 'Mi perfil / 2FA', icon: ShieldCheck, iconName: 'ShieldCheck' },
+const NAV: { href: string; label: string; icon: LucideIcon; adminOnly?: boolean }[] = [
+  { href: '/admin', label: 'Panel', icon: LayoutDashboard, adminOnly: false },
+  { href: '/admin/asistente', label: 'Entrophy', icon: Sparkles, adminOnly: false },
+  { href: '/admin/clientes', label: 'Clientes', icon: Users, adminOnly: false },
+  { href: '/admin/licencias', label: 'Licencias', icon: KeyRound, adminOnly: false },
+  { href: '/admin/cotizaciones', label: 'Cotizaciones', icon: FileText, adminOnly: false },
+  { href: '/admin/workspace', label: 'Workspace', icon: MessagesSquare, adminOnly: false },
+  { href: '/admin/cobranza', label: 'Cobranza', icon: Receipt, adminOnly: false },
+  { href: '/admin/dispositivos', label: 'Dispositivos', icon: MonitorSmartphone, adminOnly: false },
+  { href: '/admin/productos', label: 'Productos', icon: Package, adminOnly: false },
+  { href: '/admin/reportes', label: 'Reportes', icon: BarChart3, adminOnly: true },
+  { href: '/admin/api-keys', label: 'API de validación', icon: KeySquare, adminOnly: true },
+  { href: '/admin/operadores', label: 'Operadores', icon: UserCog, adminOnly: true },
+  { href: '/admin/perfil', label: 'Mi perfil / 2FA', icon: ShieldCheck, adminOnly: false },
 ];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -105,15 +103,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         </div>
       </aside>
 
-      {/* Nav móvil inferior fija */}
-      <MobileBottomNav
-        items={nav.map(({ href, label, iconName }) => ({ href, label, icon: iconName }))}
-        userName={operator.full_name || operator.email}
-        userRole={ROLE_LABELS[operator.role as keyof typeof ROLE_LABELS] ?? operator.role}
-      />
-
       <MainArea>{children}</MainArea>
-      <EntrophyFastChat />
     </div>
   );
 }
