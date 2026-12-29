@@ -28,35 +28,22 @@ export async function entrophyListChats(): Promise<Result<EntrophyChatItem[]>> {
     } = await supabase.auth.getUser();
     if (!user) return { ok: false, error: 'No autenticado' };
 
-    console.log('[entrophyListChats] user.id:', user.id);
-
     const { data: chats, error } = await supabase
       .from('entrophy_chats')
-      .select('id, title, updated_at, operator_id')
+      .select('id, title, updated_at')
       .order('updated_at', { ascending: false })
       .limit(50);
-    console.log('[entrophyListChats] user.id:', user.id, 'chats:', chats, 'error:', error);
     if (error) throw error;
-    if (!chats?.length) {
-      // Debug: si no hay chats, verificar si hay datos en la tabla
-      const { data: allChats } = await supabase
-        .from('entrophy_chats')
-        .select('id, operator_id')
-        .limit(5);
-      console.log('[entrophyListChats] all chats in table:', allChats);
-      return ok([]);
-    }
+    if (!chats?.length) return ok([]);
 
     // Último mensaje de cada chat para el preview
     const ids = chats.map((c) => c.id);
-    console.log('[entrophyListChats] fetching messages for ids:', ids);
     const { data: msgs } = await supabase
       .from('entrophy_messages')
       .select('chat_id, text, created_at')
       .in('chat_id', ids)
       .order('created_at', { ascending: false })
       .limit(200);
-    console.log('[entrophyListChats] msgs count:', msgs?.length);
     const lastByChat = new Map<string, string>();
     for (const m of msgs ?? []) {
       if (!lastByChat.has(m.chat_id)) lastByChat.set(m.chat_id, m.text);
@@ -154,7 +141,7 @@ const PREFS_DEFAULT: EntrophyPrefs = {
   orchestra_strategy: 'compare',
 };
 
-export const ORCHESTRA_STRATEGIES = ['compare', 'synthesize', 'refine', 'sections', 'split'] as const;
+const ORCHESTRA_STRATEGIES = ['compare', 'synthesize', 'refine', 'sections', 'split'] as const;
 
 export async function entrophyGetPrefs(): Promise<Result<EntrophyPrefs>> {
   try {

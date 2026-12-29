@@ -65,7 +65,6 @@ interface PendingAction {
   result?: string;
 }
 
-const ACCENT_LIGHT = '#cfe08a';
 const PREFS_FALLBACK: EntrophyPrefs = {
   assistant_name: 'Entrophy',
   tone: 'profesional',
@@ -537,7 +536,7 @@ export function AsistenteChat({
           </button>
           <EntrophyOrb />
           <div className="min-w-0">
-            <p className="truncate font-display text-sm font-bold" style={{ color: ACCENT_LIGHT }}>
+            <p className="truncate font-display text-sm font-bold text-[#cfe08a]">
               {prefs?.assistant_name ?? 'Entrophy'}
             </p>
             <p className="truncate text-[11px] text-muted">
@@ -909,7 +908,7 @@ function CriticalCard({ action, onConfirm }: { action: PendingAction; onConfirm:
   return (
     <div className="flex justify-start">
       <div className="entrophy-msg-ai w-full max-w-md rounded-2xl border border-[#a3b545]/30 p-4">
-        <p className="flex items-center gap-2 text-xs font-semibold" style={{ color: ACCENT_LIGHT }}>
+        <p className="flex items-center gap-2 text-xs font-semibold text-[#cfe08a]">
           <ShieldCheck size={14} /> Acción crítica — requiere tu TOTP
         </p>
         <p className="mt-2 text-sm text-bone">{action.summary}</p>
@@ -974,7 +973,7 @@ function PrefsModal({
     <div className="entrophy-prefs-overlay absolute inset-0 z-40 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
       <div className="entrophy-prefs-card entrophy-panel w-full max-w-md space-y-4 p-5">
         <div className="flex items-center justify-between">
-          <p className="flex items-center gap-2 font-display text-sm font-bold" style={{ color: ACCENT_LIGHT }}>
+          <p className="flex items-center gap-2 font-display text-sm font-bold text-[#cfe08a]">
             <Settings size={15} /> Personalizar a Entrophy
           </p>
           <button
@@ -1046,7 +1045,7 @@ function PrefsModal({
           />
           <span>
             <span className="flex items-center gap-1.5 text-sm font-semibold text-bone">
-              <Lightbulb size={14} style={{ color: ACCENT_LIGHT }} /> Modo feedback
+              <Lightbulb size={14} className="text-[#cfe08a]" /> Modo feedback
             </span>
             <span className="mt-0.5 block text-[11px] text-muted">
               Entrophy opina, cuestiona y propone ideas proactivamente — objetivo y directo,
