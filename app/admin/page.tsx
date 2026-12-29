@@ -53,7 +53,7 @@ export default async function AdminDashboard() {
             href={s.href}
             className="glass-card glass-card-hover p-4"
           >
-            <p className="text-3xl font-bold text-bone">{s.value}</p>
+            <p className="truncate text-2xl font-bold text-bone sm:text-3xl">{s.value}</p>
             <p className="mt-1 text-xs text-muted">{s.label}</p>
           </Link>
         ))}
@@ -71,43 +71,77 @@ export default async function AdminDashboard() {
             No hay licencias por vencer, vencidas ni pendientes de pago.
           </div>
         ) : (
-          <div className="glass-card overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-space-border text-left text-xs uppercase tracking-wide text-muted">
-                  <th className="px-4 py-3">Licencia</th>
-                  <th className="px-4 py-3">Cliente</th>
-                  <th className="px-4 py-3">Vence</th>
-                  <th className="px-4 py-3">Estado</th>
-                </tr>
-              </thead>
-              <tbody>
-                {alerts.slice(0, 10).map((l) => {
-                  const d = daysUntil(l.expires_at);
-                  return (
-                    <tr key={l.id} className="border-b border-space-border/50 last:border-0">
-                      <td className="px-4 py-3 font-mono text-xs">{l.license_key}</td>
-                      <td className="px-4 py-3">
-                        <Link href={`/admin/licencias/${l.id}`} className="text-indigo-bright hover:underline">
-                          {l.client_name}
-                        </Link>
-                        <span className="ml-2 text-xs text-muted">{l.client_rif}</span>
-                      </td>
-                      <td className="px-4 py-3 text-muted">
+          <>
+            {/* Vista móvil en tarjetas (sin scroll horizontal) */}
+            <div className="space-y-2.5 md:hidden">
+              {alerts.slice(0, 10).map((l) => {
+                const d = daysUntil(l.expires_at);
+                return (
+                  <Link
+                    key={l.id}
+                    href={`/admin/licencias/${l.id}`}
+                    className="glass-card block p-4 transition-colors active:bg-white/[0.04]"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-bone">{l.client_name}</p>
+                        <p className="mt-0.5 truncate font-mono text-[11px] text-muted">{l.license_key}</p>
+                      </div>
+                      <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] ${STATUS_STYLES[l.effective_status]}`}>
+                        {STATUS_LABELS[l.effective_status]}
+                      </span>
+                    </div>
+                    <div className="mt-2.5 flex items-center justify-between text-xs text-muted">
+                      <span>{l.client_rif}</span>
+                      <span>
                         {fmtDate(l.expires_at)}
                         {d !== null && d <= 0 && <span className="ml-1 text-red-300">(vencida)</span>}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className={`rounded-full border px-2 py-0.5 text-xs ${STATUS_STYLES[l.effective_status]}`}>
-                          {STATUS_LABELS[l.effective_status]}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </span>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+
+            {/* Vista desktop en tabla */}
+            <div className="glass-card hidden overflow-x-auto md:block">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-space-border text-left text-xs uppercase tracking-wide text-muted">
+                    <th className="px-4 py-3">Licencia</th>
+                    <th className="px-4 py-3">Cliente</th>
+                    <th className="px-4 py-3">Vence</th>
+                    <th className="px-4 py-3">Estado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {alerts.slice(0, 10).map((l) => {
+                    const d = daysUntil(l.expires_at);
+                    return (
+                      <tr key={l.id} className="border-b border-space-border/50 last:border-0">
+                        <td className="px-4 py-3 font-mono text-xs">{l.license_key}</td>
+                        <td className="px-4 py-3">
+                          <Link href={`/admin/licencias/${l.id}`} className="text-indigo-bright hover:underline">
+                            {l.client_name}
+                          </Link>
+                          <span className="ml-2 text-xs text-muted">{l.client_rif}</span>
+                        </td>
+                        <td className="px-4 py-3 text-muted">
+                          {fmtDate(l.expires_at)}
+                          {d !== null && d <= 0 && <span className="ml-1 text-red-300">(vencida)</span>}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className={`rounded-full border px-2 py-0.5 text-xs ${STATUS_STYLES[l.effective_status]}`}>
+                            {STATUS_LABELS[l.effective_status]}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </div>

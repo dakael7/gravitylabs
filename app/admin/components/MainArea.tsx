@@ -12,15 +12,15 @@ export function MainArea({ children }: { children: ReactNode }) {
 
   if (bleed) {
     return (
-      <main className="h-dvh flex-1 pt-12 pb-[env(safe-area-inset-bottom)] lg:ml-60 lg:pt-0">
+      <main className="h-dvh min-w-0 flex-1 overflow-x-hidden pb-[calc(4.15rem+env(safe-area-inset-bottom))] lg:ml-60 lg:pb-0 lg:pt-0">
         <div className="h-full">{children}</div>
       </main>
     );
   }
 
   return (
-    <main className="flex-1 px-4 pb-16 pt-20 sm:px-8 lg:ml-60 lg:px-10 lg:pt-8">
-      <div className="mx-auto max-w-6xl">{children}</div>
+    <main className="min-w-0 flex-1 overflow-x-hidden px-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] pt-5 sm:px-8 lg:ml-60 lg:px-10 lg:pb-12 lg:pt-8">
+      <div className="mx-auto max-w-6xl min-w-0">{children}</div>
     </main>
   );
 }

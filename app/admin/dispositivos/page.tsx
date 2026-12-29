@@ -61,7 +61,7 @@ export default async function DispositivosPage() {
         </p>
       </header>
 
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-3">
         {([
           ['En línea', counts.online, 'text-emerald-300'],
           ['Sin señal', counts.offline, 'text-amber-300'],

@@ -19,25 +19,26 @@ import {
 import { createClient } from '@/app/lib/supabase/server';
 import { LogoutButton } from './components/LogoutButton';
 import { ThemeToggle } from './components/ThemeToggle';
-import { EntrophyWidget } from './components/EntrophyWidget';
 import { MainArea } from './components/MainArea';
+import { MobileBottomNav } from './components/MobileBottomNav';
+import { EntrophyFastChat } from './components/EntrophyFastChat';
 import { ROLE_LABELS } from './lib';
 
 
-const NAV: { href: string; label: string; icon: LucideIcon; adminOnly?: boolean }[] = [
-  { href: '/admin', label: 'Panel', icon: LayoutDashboard },
-  { href: '/admin/asistente', label: 'Entrophy', icon: Sparkles },
-  { href: '/admin/clientes', label: 'Clientes', icon: Users },
-  { href: '/admin/licencias', label: 'Licencias', icon: KeyRound },
-  { href: '/admin/cotizaciones', label: 'Cotizaciones', icon: FileText },
-  { href: '/admin/workspace', label: 'Workspace', icon: MessagesSquare },
-  { href: '/admin/cobranza', label: 'Cobranza', icon: Receipt },
-  { href: '/admin/dispositivos', label: 'Dispositivos', icon: MonitorSmartphone },
-  { href: '/admin/productos', label: 'Productos', icon: Package },
-  { href: '/admin/reportes', label: 'Reportes', icon: BarChart3, adminOnly: true },
-  { href: '/admin/api-keys', label: 'API de validación', icon: KeySquare, adminOnly: true },
-  { href: '/admin/operadores', label: 'Operadores', icon: UserCog, adminOnly: true },
-  { href: '/admin/perfil', label: 'Mi perfil / 2FA', icon: ShieldCheck },
+const NAV: { href: string; label: string; icon: LucideIcon; iconName: string; adminOnly?: boolean }[] = [
+  { href: '/admin', label: 'Panel', icon: LayoutDashboard, iconName: 'LayoutDashboard' },
+  { href: '/admin/asistente', label: 'Entrophy', icon: Sparkles, iconName: 'Sparkles' },
+  { href: '/admin/clientes', label: 'Clientes', icon: Users, iconName: 'Users' },
+  { href: '/admin/licencias', label: 'Licencias', icon: KeyRound, iconName: 'KeyRound' },
+  { href: '/admin/cotizaciones', label: 'Cotizaciones', icon: FileText, iconName: 'FileText' },
+  { href: '/admin/workspace', label: 'Workspace', icon: MessagesSquare, iconName: 'MessagesSquare' },
+  { href: '/admin/cobranza', label: 'Cobranza', icon: Receipt, iconName: 'Receipt' },
+  { href: '/admin/dispositivos', label: 'Dispositivos', icon: MonitorSmartphone, iconName: 'MonitorSmartphone' },
+  { href: '/admin/productos', label: 'Productos', icon: Package, iconName: 'Package' },
+  { href: '/admin/reportes', label: 'Reportes', icon: BarChart3, iconName: 'BarChart3', adminOnly: true },
+  { href: '/admin/api-keys', label: 'API de validación', icon: KeySquare, iconName: 'KeySquare', adminOnly: true },
+  { href: '/admin/operadores', label: 'Operadores', icon: UserCog, iconName: 'UserCog', adminOnly: true },
+  { href: '/admin/perfil', label: 'Mi perfil / 2FA', icon: ShieldCheck, iconName: 'ShieldCheck' },
 ];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -72,7 +73,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const nav = NAV.filter((item) => !item.adminOnly || operator.role === 'admin');
 
   return (
-    <div className="flex min-h-dvh bg-space">
+    <div className="flex min-h-dvh overflow-x-hidden bg-space">
       <aside className="fixed inset-y-0 left-0 z-20 flex w-60 flex-col border-r border-space-border bg-space-deep/80 backdrop-blur-xl max-lg:hidden">
         <div className="border-b border-space-border px-5 py-5">
           <p className="overline">Gravity Labs</p>
@@ -104,23 +105,15 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         </div>
       </aside>
 
-      {/* Nav móvil */}
-      <div className="fixed inset-x-0 top-0 z-30 flex gap-1 overflow-x-auto border-b border-space-border bg-space-deep/90 px-3 py-2 backdrop-blur-xl lg:hidden">
-        {nav.map(({ href, label, icon: Icon }) => (
-          <Link
-            key={href}
-            href={href}
-            className="flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs text-muted hover:bg-white/5 hover:text-bone"
-          >
-            <Icon size={14} /> {label}
-          </Link>
-        ))}
-        <ThemeToggle />
-        <LogoutButton />
-      </div>
+      {/* Nav móvil inferior fija */}
+      <MobileBottomNav
+        items={nav.map(({ href, label, iconName }) => ({ href, label, icon: iconName }))}
+        userName={operator.full_name || operator.email}
+        userRole={ROLE_LABELS[operator.role as keyof typeof ROLE_LABELS] ?? operator.role}
+      />
 
       <MainArea>{children}</MainArea>
-      <EntrophyWidget />
+      <EntrophyFastChat />
     </div>
   );
 }

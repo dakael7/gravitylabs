@@ -159,7 +159,9 @@ export function AsistenteChat({
         setMessages([{ role: 'assistant', text: `⚠️ No se pudo abrir la conversación: ${r.error}` }]);
       }
       setLoadingChat(false);
-      if (compact) setSidebarOpen(false);
+      if (compact || (typeof window !== 'undefined' && window.innerWidth < 768)) {
+        setSidebarOpen(false);
+      }
     });
   }, [compact]);
 
@@ -209,7 +211,9 @@ export function AsistenteChat({
     setActions([]);
     setInput('');
     if (taRef.current) taRef.current.style.height = 'auto';
-    if (compact) setSidebarOpen(false);
+    if (compact || (typeof window !== 'undefined' && window.innerWidth < 768)) {
+      setSidebarOpen(false);
+    }
   }
 
   function startResize(e: React.PointerEvent) {
@@ -398,7 +402,7 @@ export function AsistenteChat({
       className={
         showEmpty
           ? 'entrophy-composer entrophy-composer-pill relative z-10 flex w-full items-end gap-2 rounded-3xl border border-[#a3b545]/25 bg-black/40 p-2 backdrop-blur-md'
-          : 'entrophy-composer relative z-[1] flex items-end gap-2 border-t border-[#a3b545]/15 p-3'
+          : 'entrophy-composer entrophy-composer-pill relative z-[1] mx-3 mb-3 mt-auto flex w-[calc(100%-1.5rem)] items-end gap-2 self-center rounded-3xl border border-[#a3b545]/15 bg-black/40 p-2 backdrop-blur-md'
       }
     >
       <textarea
@@ -419,8 +423,13 @@ export function AsistenteChat({
         className={`${inputCls} resize-none overflow-hidden py-2 leading-6`}
         disabled={pending}
       />
-      <button type="submit" disabled={pending || !input.trim()} className="btn entrophy-send shrink-0 !px-3 !py-2.5 !border-0">
-        <Send size={16} />
+      <button
+        type="submit"
+        disabled={pending || !input.trim()}
+        aria-label="Enviar mensaje"
+        className="entrophy-send shrink-0"
+      >
+        <Send size={17} />
       </button>
     </form>
   );
@@ -455,6 +464,7 @@ export function AsistenteChat({
         const r = await entrophyRenameChat(id, title);
         if (r.ok) refreshChats();
       }}
+      onClose={compact ? () => setSidebarOpen(false) : () => setSidebarOpen(false)}
     />
   );
 
@@ -507,12 +517,12 @@ export function AsistenteChat({
       {/* Sidebar overlay con slide (página, solo móvil) */}
       {!compact && (
         <div
-          className={`absolute inset-0 z-30 flex transition-opacity duration-300 md:hidden ${
+          className={`fixed inset-0 z-50 flex transition-opacity duration-300 md:hidden ${
             sidebarOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
           }`}
         >
           <div
-            className={`flex w-60 max-w-[85%] flex-col shadow-2xl transition-transform duration-300 ease-in-out ${
+            className={`entrophy-drawer-mobile flex h-full w-[82vw] max-w-[320px] flex-col border-r border-[#a3b545]/25 shadow-[20px_0_60px_rgba(0,0,0,0.75)] transition-transform duration-300 ease-out ${
               sidebarOpen ? 'translate-x-0' : '-translate-x-full'
             }`}
           >
@@ -522,7 +532,7 @@ export function AsistenteChat({
             type="button"
             aria-label="Cerrar conversaciones"
             onClick={() => setSidebarOpen(false)}
-            className={`flex-1 bg-black/50 transition-opacity duration-300 ${
+            className={`flex-1 bg-black/70 backdrop-blur-sm transition-opacity duration-300 ${
               sidebarOpen ? 'opacity-100' : 'opacity-0'
             }`}
           />
@@ -532,7 +542,7 @@ export function AsistenteChat({
       {/* Chat */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Header — z sobre el hilo de mensajes para que los dropdowns sean clickeables */}
-        <div className="relative z-[6] flex items-center gap-3 border-b border-[#a3b545]/15 px-4 py-3">
+        <div className="relative z-[6] flex items-center gap-2 border-b border-[#a3b545]/15 bg-[#070b14]/65 px-3 py-2.5 backdrop-blur-xl sm:gap-3 sm:px-4 sm:py-3">
           <button
             type="button"
             onClick={() => setSidebarOpen((s) => !s)}
@@ -655,7 +665,7 @@ export function AsistenteChat({
                 className={`flex ${m.role === 'user' ? 'justify-end entrophy-msg-user' : 'justify-start entrophy-msg-ai-in'}`}
               >
                 <div
-                  className={`max-w-[90%] rounded-[1.75rem] px-4 py-2.5 text-sm leading-relaxed ${
+                  className={`max-w-[90%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                     m.role === 'user'
                       ? `whitespace-pre-wrap bg-indigo-primary/25 text-bone ${
                           i === 0 && freshAnim ? 'entrophy-extend-right' : ''
@@ -706,7 +716,7 @@ export function AsistenteChat({
           {/* Indicador de pensamiento */}
           {pending && (
             <div className="flex justify-start entrophy-msg-ai-in">
-              <div className="entrophy-msg-ai entrophy-thinking flex items-center gap-2.5 rounded-[1.75rem] px-4 py-3">
+              <div className="entrophy-msg-ai entrophy-thinking flex items-center gap-2.5 rounded-2xl px-4 py-3">
                 <EntrophyOrb size={22} thinking />
                 <span key={thinkIdx} className="entrophy-think-text min-w-[9rem] text-xs text-muted">
                   {THINKING[thinkIdx]}
@@ -789,6 +799,7 @@ function ConversationsSidebar({
   onNew,
   onDelete,
   onRename,
+  onClose,
 }: {
   chats: EntrophyChatItem[];
   chatsReady: boolean;
@@ -799,24 +810,37 @@ function ConversationsSidebar({
   onNew: () => void;
   onDelete: (id: string) => Promise<void>;
   onRename: (id: string, title: string) => Promise<void>;
+  onClose?: () => void;
 }) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   return (
-    <div className="entrophy-messages flex w-full flex-col border-r border-[#a3b545]/15 bg-black/20">
-      <div className="flex items-center justify-between border-b border-[#a3b545]/15 px-3 py-3">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">Conversaciones</p>
-        <button
-          type="button"
-          onClick={onNew}
-          className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#cfe08a] transition-colors hover:bg-[#a3b545]/10"
-        >
-          <MessageSquarePlus size={13} /> Nueva
-        </button>
+    <div className="entrophy-messages entrophy-sidebar flex h-full w-full flex-col border-r border-[#a3b545]/15">
+      <div className="flex items-center justify-between gap-2 border-b border-[#a3b545]/15 px-4 py-3.5">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#cfe08a]/85">Conversaciones</p>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onNew}
+            className="flex items-center gap-1 rounded-lg border border-[#a3b545]/25 bg-[#a3b545]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#dce99d] transition-all hover:border-[#a3b545]/50 hover:bg-[#a3b545]/20 active:scale-95"
+          >
+            <MessageSquarePlus size={13} /> Nueva
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Cerrar conversaciones"
+              className="rounded-lg p-1.5 text-muted transition-colors hover:bg-white/10 hover:text-bone md:hidden"
+            >
+              <X size={16} />
+            </button>
+          )}
+        </div>
       </div>
-      <div className="flex-1 space-y-0.5 overflow-y-auto p-2">
+      <div className="flex-1 space-y-1 overflow-y-auto p-3">
         {!chatsReady ? (
           <>
             {[0, 1, 2, 3].map((i) => (
@@ -846,12 +870,12 @@ function ConversationsSidebar({
         {chatsReady && chats.map((c) => (
           <div
             key={c.id}
-            className={`group flex items-center gap-1 rounded-lg border border-transparent px-2 py-1.5 transition-colors ${
+            className={`group flex items-center gap-2 rounded-xl border border-transparent px-3 py-2.5 transition-colors ${
               deletingId === c.id
                 ? 'entrophy-bubble-pop'
                 : activeId === c.id
-                  ? 'border-[#a3b545]/30 bg-[#a3b545]/15'
-                  : 'hover:border-[#a3b545]/15 hover:bg-white/5'
+                  ? 'border-[#a3b545]/40 bg-[#a3b545]/12 shadow-[0_0_16px_rgba(163,181,69,0.12)]'
+                  : 'hover:border-[#a3b545]/20 hover:bg-white/4'
             }`}
           >
             {renamingId === c.id ? (
@@ -865,7 +889,7 @@ function ConversationsSidebar({
                   }
                   if (e.key === 'Escape') setRenamingId(null);
                 }}
-                className="min-w-0 flex-1 rounded border border-[#a3b545]/40 bg-space-deep px-1.5 py-0.5 text-xs text-bone outline-none"
+                className="min-w-0 flex-1 rounded-lg border border-[#a3b545]/40 bg-space-deep px-2 py-1 text-xs text-bone outline-none"
                 autoFocus
               />
             ) : (
@@ -875,22 +899,22 @@ function ConversationsSidebar({
                 className="min-w-0 flex-1 text-left"
                 title={c.preview ?? c.title}
               >
-                <p className="truncate text-xs font-medium text-bone">{c.title}</p>
-                {c.preview && <p className="truncate text-[10px] text-muted">{c.preview}</p>}
+                <p className="truncate text-xs font-semibold text-bone">{c.title}</p>
+                {c.preview && <p className="truncate text-[10px] text-muted mt-0.5">{c.preview}</p>}
               </button>
             )}
             {renamingId !== c.id && (
-              <span className="hidden shrink-0 gap-0.5 group-hover:flex">
+              <span className="hidden shrink-0 gap-0.5 group-hover:flex items-center">
                 <button
                   type="button"
                   onClick={() => {
                     setRenamingId(c.id);
                     setRenameText(c.title);
                   }}
-                  className="rounded p-1 text-muted hover:text-bone"
+                  className="rounded-lg p-1.5 text-muted hover:text-bone hover:bg-white/8 transition-colors"
                   title="Renombrar"
                 >
-                  <Pencil size={11} />
+                  <Pencil size={12} />
                 </button>
                 <button
                   type="button"
@@ -899,10 +923,10 @@ function ConversationsSidebar({
                     setDeletingId(c.id);
                     setTimeout(() => void onDelete(c.id), 480);
                   }}
-                  className="rounded p-1 text-muted hover:text-red-300"
+                  className="rounded-lg p-1.5 text-muted hover:text-red-300 hover:bg-white/8 transition-colors"
                   title="Eliminar"
                 >
-                  <Trash2 size={11} />
+                  <Trash2 size={12} />
                 </button>
               </span>
             )}
@@ -1006,7 +1030,7 @@ function PrefsModal({
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className={labelCls}>Tono</label>
             <select
