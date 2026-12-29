@@ -12,6 +12,11 @@
 
 import { GoogleGenAI, type Content, type FunctionDeclaration } from '@google/genai';
 
+// Tope de tokens de salida por llamada. Sin él, los providers que no lo
+// envían (OpenRouter) asumen el máximo del modelo (~64k-128k) y la
+// validación de créditos puede rechazar la petición con HTTP 402.
+const MAX_OUTPUT_TOKENS = 4096;
+
 // ---------------------------------------------------------------
 // Mensajes neutros (independientes del provider)
 // ---------------------------------------------------------------
@@ -208,6 +213,7 @@ async function callGemini(
         },
       ],
       temperature: opts.temperature,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
     },
   });
 
@@ -281,6 +287,7 @@ async function callOpenAI(
     model: model.upstream,
     messages: toOpenAIMessages(opts.system, opts.messages),
     temperature: opts.temperature,
+    max_tokens: MAX_OUTPUT_TOKENS,
   };
   if (opts.tools.length) {
     body.tools = opts.tools.map((t) => ({

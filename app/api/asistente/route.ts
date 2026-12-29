@@ -612,17 +612,41 @@ export async function POST(req: Request) {
         ensembleResults = runs.map((r) => ({ model: r.model.id, label: r.model.label, reply: r.reply }));
         mergePending(runs);
       } else {
+        // Divide → responde cada parte en paralelo → sintetiza una
+        // respuesta final unificada con el modelo más capaz.
         const runs = await Promise.all(
           subs.map((q, i) => runAgent(agentCandidates(diverse, i, candidates), q)),
         );
-        reply = subs.map((q, i) => `**${q}**\n\n${runs[i].reply}`).join('\n\n---\n\n');
-        usedModel = runs[0].model.id;
+        mergePending(runs);
         ensembleResults = runs.map((r, i) => ({
           model: r.model.id,
           label: `${r.model.label} · ${subs[i].slice(0, 48)}`,
           reply: r.reply,
         }));
-        mergePending(runs);
+        // Compendio por partes: fallback si la síntesis falla.
+        let finalReply = subs
+          .map((q, i) => `**${q}**\n\n${runs[i].reply}`)
+          .join('\n\n---\n\n');
+        usedModel = runs[0].model.id;
+        try {
+          const partsText = subs
+            .map((q, i) => `### ${q}\n${runs[i].reply}`)
+            .join('\n\n')
+            .slice(0, 28000);
+          const syn = await plainCall(
+            strongest,
+            `Eres el editor jefe de ${assistantName}. Recibes la solicitud original de un operador del panel Gravity Labs y las respuestas parciales que varios agentes generaron para cada sub-pregunta. Sintetiza UNA respuesta final unificada y concreta: integra los hallazgos, elimina repeticiones, conserva tablas y datos exactos, formato markdown limpio y el tono de ${assistantName} (profesional y cercano). Si la solicitud exige un formato estricto (ej. responder solo JSON), respeta EXACTAMENTE ese formato sin texto extra. No menciones que hubo división ni varios modelos — responde directo como ${assistantName}.`,
+            `Solicitud original del operador:\n${text}\n\nRespuestas parciales por sub-pregunta:\n${partsText}\n\nRespuesta final unificada de ${assistantName}:`,
+            0.3,
+          );
+          if (syn.text.trim()) {
+            finalReply = syn.text;
+            usedModel = syn.model.id;
+          }
+        } catch {
+          // Síntesis best-effort: se entrega el compendio por partes.
+        }
+        reply = finalReply;
       }
     } else {
       // compare | synthesize: N agentes en paralelo, cada uno con su modelo.

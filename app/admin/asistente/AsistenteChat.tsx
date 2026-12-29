@@ -397,8 +397,8 @@ export function AsistenteChat({
       }}
       className={
         showEmpty
-          ? 'relative z-10 flex w-full items-end gap-2 rounded-3xl border border-[#a3b545]/25 bg-black/40 p-2 backdrop-blur-md'
-          : 'relative z-[1] flex items-end gap-2 border-t border-[#a3b545]/15 p-3'
+          ? 'entrophy-composer entrophy-composer-pill relative z-10 flex w-full items-end gap-2 rounded-3xl border border-[#a3b545]/25 bg-black/40 p-2 backdrop-blur-md'
+          : 'entrophy-composer relative z-[1] flex items-end gap-2 border-t border-[#a3b545]/15 p-3'
       }
     >
       <textarea
@@ -425,7 +425,7 @@ export function AsistenteChat({
     </form>
   );
   const composer = showEmpty ? (
-    <div className="relative z-10 mt-6 w-full">
+    <div className="entrophy-rise relative z-10 mt-6 w-full" style={{ animationDelay: '0.32s' }}>
       <span className="entrophy-composer-halo" aria-hidden />
       {composerForm}
     </div>
@@ -603,10 +603,11 @@ export function AsistenteChat({
           )}
           {(!loadingChat && messages.length === 0) || welcomeOut ? (
             <div
-              className={`absolute inset-0 overflow-hidden ${
+              className={`entrophy-welcome absolute inset-0 overflow-hidden ${
                 welcomeOut && messages.length > 0 ? 'entrophy-welcome-out' : ''
               }`}
             >
+              <span className="entrophy-aurora" aria-hidden />
               <div className="flex min-h-full flex-col items-center justify-center gap-4 p-4 text-center">
               {/* Nebulosas verdes de fondo */}
               <span
@@ -622,14 +623,16 @@ export function AsistenteChat({
                 style={{ width: 240, height: 240, top: '34%', right: '22%' }}
               />
               <div className="relative z-10 mx-auto flex w-full max-w-xl flex-col items-center gap-4">
-                <EntrophyOrb size={64} />
-                <div>
+                <div className="entrophy-rise">
+                  <EntrophyOrb size={64} />
+                </div>
+                <div className="entrophy-rise" style={{ animationDelay: '0.1s' }}>
                   <p className="font-display text-2xl font-bold text-bone">
                     Hola, soy {prefs?.assistant_name ?? 'Entrophy'}
                   </p>
                   <p className="mt-1 text-sm text-muted">Tu copiloto en Gravity Labs.</p>
                 </div>
-                <div className="flex flex-wrap justify-center gap-2">
+                <div className="entrophy-rise flex flex-wrap justify-center gap-2" style={{ animationDelay: '0.2s' }}>
                   {suggestions.map((s) => (
                     <button
                       key={s}
