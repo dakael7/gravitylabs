@@ -474,6 +474,10 @@ export function AsistenteChat({
         compact ? '' : 'entrophy-panel entrophy-bleed'
       }`}
     >
+      {/* Burbujitas tenues flotando hacia arriba */}
+      <span className="entrophy-bubbles" aria-hidden>
+        <i /><i /><i /><i /><i /><i /><i /><i /><i /><i />
+      </span>
       {/* Sidebar estático: redimensionable con el mouse (página, desktop) */}
       {!compact && (
         <div

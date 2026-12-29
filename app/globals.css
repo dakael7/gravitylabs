@@ -1452,6 +1452,63 @@ body {
     radial-gradient(1px 1px at 30% 40%, rgba(255, 255, 255, 0.35), transparent);
 }
 
+/* Burbujitas tenues que flotan suavemente hacia arriba en Entrophy */
+.entrophy-bubbles {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.entrophy-bubbles i {
+  position: absolute;
+  bottom: -24px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle at 32% 30%,
+    rgba(242, 249, 216, 0.55) 0%,
+    rgba(163, 181, 69, 0.22) 45%,
+    rgba(163, 181, 69, 0.04) 75%,
+    transparent 100%
+  );
+  border: 1px solid rgba(207, 224, 138, 0.14);
+  opacity: 0;
+  animation: entrophy-bubble-rise linear infinite;
+}
+
+.entrophy-bubbles i:nth-child(1)  { left: 6%;  width: 6px;  height: 6px;  animation-duration: 14s; animation-delay: 0s;   }
+.entrophy-bubbles i:nth-child(2)  { left: 16%; width: 10px; height: 10px; animation-duration: 19s; animation-delay: 2.5s; }
+.entrophy-bubbles i:nth-child(3)  { left: 27%; width: 5px;  height: 5px;  animation-duration: 12s; animation-delay: 5s;   }
+.entrophy-bubbles i:nth-child(4)  { left: 39%; width: 8px;  height: 8px;  animation-duration: 17s; animation-delay: 1s;   }
+.entrophy-bubbles i:nth-child(5)  { left: 51%; width: 12px; height: 12px; animation-duration: 22s; animation-delay: 4s;   }
+.entrophy-bubbles i:nth-child(6)  { left: 63%; width: 6px;  height: 6px;  animation-duration: 15s; animation-delay: 7s;   }
+.entrophy-bubbles i:nth-child(7)  { left: 74%; width: 9px;  height: 9px;  animation-duration: 18s; animation-delay: 3s;   }
+.entrophy-bubbles i:nth-child(8)  { left: 83%; width: 5px;  height: 5px;  animation-duration: 13s; animation-delay: 6s;   }
+.entrophy-bubbles i:nth-child(9)  { left: 92%; width: 8px;  height: 8px;  animation-duration: 20s; animation-delay: 2s;   }
+.entrophy-bubbles i:nth-child(10) { left: 45%; width: 4px;  height: 4px;  animation-duration: 11s; animation-delay: 8.5s; }
+
+@keyframes entrophy-bubble-rise {
+  0% {
+    transform: translateY(0) translateX(0) scale(0.8);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.42;
+  }
+  50% {
+    transform: translateY(-48vh) translateX(10px) scale(1);
+    opacity: 0.28;
+  }
+  85% {
+    opacity: 0.16;
+  }
+  100% {
+    transform: translateY(-102vh) translateX(-8px) scale(1.1);
+    opacity: 0;
+  }
+}
+
 /* Sidebar de conversaciones: vidrio esmerilado para que el texto
    contraste bien sobre las nebulosas del panel */
 .entrophy-sidebar {
