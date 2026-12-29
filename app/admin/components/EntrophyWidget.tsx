@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { Maximize2, Minimize2, X } from 'lucide-react';
 import { AsistenteChat } from '../asistente/AsistenteChat';
 
@@ -12,8 +13,13 @@ const iconBtn =
   'rounded-lg p-1.5 text-muted transition-colors hover:bg-white/5 hover:text-bone';
 
 export function EntrophyWidget() {
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState(false);
+
+  // En /admin/asistente el chat ya ocupa toda la página: el FAB y el
+  // widget flotante serían redundantes.
+  if (pathname === '/admin/asistente') return null;
 
   const headerExtra = (
     <span className="flex items-center gap-0.5">

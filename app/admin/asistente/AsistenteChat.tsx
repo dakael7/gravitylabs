@@ -116,6 +116,13 @@ export function AsistenteChat({
   const [chatsError, setChatsError] = useState<string | null>(null);
   const [chatId, setChatId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(!compact);
+  // En la página completa la sidebar estática solo aplica en desktop (md+).
+  // En pantallas pequeñas el overlay modal la taparía sobre todo el chat,
+  // así que ahí debe iniciar cerrada.
+  useEffect(() => {
+    if (compact) return;
+    setSidebarOpen(window.matchMedia('(min-width: 768px)').matches);
+  }, [compact]);
   const [sidebarWidth, setSidebarWidth] = useState(224);
   const [isResizing, setIsResizing] = useState(false);
   const [prefs, setPrefs] = useState<EntrophyPrefs | null>(null);
@@ -418,7 +425,7 @@ export function AsistenteChat({
     </form>
   );
   const composer = showEmpty ? (
-    <div className="relative z-10 mx-auto mt-6 w-full max-w-xl">
+    <div className="relative z-10 mt-6 w-full">
       <span className="entrophy-composer-halo" aria-hidden />
       {composerForm}
     </div>
@@ -614,7 +621,7 @@ export function AsistenteChat({
                 className="entrophy-nebula entrophy-nebula-g3"
                 style={{ width: 240, height: 240, top: '34%', right: '22%' }}
               />
-              <div className="relative z-10 flex flex-col items-center gap-4">
+              <div className="relative z-10 mx-auto flex w-full max-w-xl flex-col items-center gap-4">
                 <EntrophyOrb size={64} />
                 <div>
                   <p className="font-display text-2xl font-bold text-bone">
