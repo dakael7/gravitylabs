@@ -596,7 +596,7 @@ export function AsistenteChat({
           )}
           {(!loadingChat && messages.length === 0) || welcomeOut ? (
             <div
-              className={`absolute inset-0 overflow-y-auto ${
+              className={`absolute inset-0 overflow-hidden ${
                 welcomeOut && messages.length > 0 ? 'entrophy-welcome-out' : ''
               }`}
             >
