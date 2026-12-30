@@ -2299,3 +2299,183 @@ html[data-theme='light'] .entrophy-md th { color: #4d6b12; }
 html[data-theme='light'] ::-webkit-scrollbar-thumb {
   background: rgba(15, 23, 42, 0.22);
 }
+
+/* ============================================================
+   SELECTOR DE PLATAFORMA (Descargas)
+   ============================================================ */
+
+.platform-btn .platform-icon {
+  filter: grayscale(1) brightness(1.5) opacity(0.8);
+  transition: filter 0.35s ease, opacity 0.35s ease;
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .platform-btn:hover .platform-icon,
+  .platform-btn:focus-visible .platform-icon {
+    filter: none;
+    opacity: 1;
+  }
+}
+
+/* ============================================================
+   DESCARGAS — CAPA DE ANIMACIÓN / MICRO-INTERACCIONES
+   ============================================================ */
+
+:root {
+  --ease-out-apple: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-snap: cubic-bezier(0.4, 0, 1, 1);
+}
+
+/* Backdrop */
+.dl-backdrop {
+  animation: dl-backdrop-in 220ms var(--ease-out-apple) both;
+}
+.dl-backdrop-out {
+  animation: dl-backdrop-out 160ms var(--ease-in-snap) both;
+}
+@keyframes dl-backdrop-in {
+  from { opacity: 0; backdrop-filter: blur(0); }
+  to { opacity: 1; backdrop-filter: blur(12px); }
+}
+@keyframes dl-backdrop-out {
+  from { opacity: 1; backdrop-filter: blur(12px); }
+  to { opacity: 0; backdrop-filter: blur(0); }
+}
+
+/* Contenedor del modal */
+.dl-card {
+  animation: dl-card-in 260ms var(--ease-out-apple) both;
+}
+.dl-card-out {
+  animation: dl-card-out 180ms var(--ease-in-snap) both;
+}
+@keyframes dl-card-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes dl-card-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(6px) scale(0.98); }
+}
+
+/* Crossfade direccional del contenido al cambiar de pestaña */
+.dl-content-in {
+  animation: dl-content-in 160ms var(--ease-out-apple) both;
+}
+@keyframes dl-content-in {
+  from { opacity: 0; transform: translateX(var(--dx, 0px)); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* Pestañas de plataforma */
+.dl-tab {
+  transition: color 130ms ease, text-shadow 130ms ease;
+}
+.dl-tab:hover {
+  text-shadow: 0 0 14px rgba(91, 94, 244, 0.35);
+}
+.dl-tab:active {
+  transform: scale(0.96);
+}
+
+/* Filas de app */
+.dl-row {
+  transition: transform 150ms var(--ease-out-apple), border-color 150ms ease;
+}
+.dl-row:hover {
+  transform: translateY(-1px);
+}
+.dl-row:hover .dl-icon {
+  transform: translateX(4px);
+}
+.dl-icon {
+  transition: transform 150ms var(--ease-out-apple);
+}
+
+/* CTA de descarga — shimmer contenido al hover */
+.dl-shimmer {
+  position: relative;
+}
+.dl-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    transparent 40%,
+    rgba(255, 255, 255, 0.20) 50%,
+    transparent 60%
+  );
+  transform: translateX(-120%);
+  transition: transform 600ms var(--ease-out-apple);
+  pointer-events: none;
+}
+.dl-shimmer:hover::after {
+  transform: translateX(120%);
+}
+
+/* CTA: press feedback */
+.dl-cta {
+  transition:
+    transform 120ms var(--ease-out-apple),
+    color 150ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+.dl-cta:active {
+  transform: scale(0.97);
+}
+
+/* Panel de detalles — altura animada integrada en el flujo */
+.dl-drawer-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 200ms var(--ease-out-apple);
+}
+.dl-drawer-slot.is-open {
+  grid-template-rows: 1fr;
+}
+.dl-drawer-slot.is-closing {
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-in-snap);
+}
+.dl-drawer-slot > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Accesibilidad: reducir movimiento */
+@media (prefers-reduced-motion: reduce) {
+  .dl-backdrop,
+  .dl-backdrop-out,
+  .dl-card,
+  .dl-card-out,
+  .dl-content-in,
+  .dl-drawer-slot {
+    animation: none !important;
+  }
+  .dl-drawer-slot {
+    transition: none !important;
+  }
+  .dl-row,
+  .dl-icon,
+  .dl-tab,
+  .dl-cta,
+  .dl-shimmer::after {
+    transition: none !important;
+  }
+}
+
+/* Pestañas de plataforma del modal de descargas */
+.platform-tabs {
+  scrollbar-width: none;
+}
+.platform-tabs::-webkit-scrollbar {
+  display: none;
+}
+@media (max-width: 640px) {
+  .platform-tabs {
+    mask-image: linear-gradient(to right, black 78%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, black 78%, transparent 100%);
+  }
+}

@@ -9,6 +9,7 @@ import { WhatsAppButton } from "./WhatsAppButton";
 const navLinks = [
   { href: "#planes", label: "Planes" },
   { href: "#portafolio", label: "Portafolio" },
+  { href: "#descargas", label: "Descargas" },
   { href: "#como-trabajamos", label: "Cómo trabajamos" },
   { href: "#preguntas", label: "Preguntas" },
 ];

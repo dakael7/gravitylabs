@@ -45,3 +45,6 @@ next-env.d.ts
 
 # Supabase CLI temp
 supabase/.temp/
+
+# Instaladores de apps — se distribuyen vía Supabase Storage (panel /admin/descargas), no en git
+public/downloads/

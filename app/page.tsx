@@ -4,13 +4,16 @@ import WhyWeb from "./components/WhyWeb";
 import Specialties from "./components/Specialties";
 import Plans from "./components/Plans";
 import Portfolio from "./components/Portfolio";
+import Downloads from "./components/Downloads";
+import { fetchPublicDownloadCatalog } from "./lib/downloadCatalog";
 import HowWeWork from "./components/HowWeWork";
 import FAQ from "./components/FAQ";
 import CTAClose from "./components/CTAClose";
 import Footer from "./components/Footer";
 import WhatsAppFloatingButton from "./components/WhatsAppButton";
 
-export default function Home() {
+export default async function Home() {
+  const catalog = await fetchPublicDownloadCatalog();
   return (
     <>
       <Header />
@@ -20,6 +23,7 @@ export default function Home() {
         <Specialties />
         <Plans />
         <Portfolio />
+        <Downloads catalog={catalog ?? undefined} />
         <HowWeWork />
         <FAQ />
         <CTAClose />

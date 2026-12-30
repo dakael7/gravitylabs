@@ -22,7 +22,7 @@ import type {
 // Contexto del operador autenticado
 // ---------------------------------------------------------------
 
-async function requireOperator() {
+export async function requireOperator() {
   const supabase = await createClient();
   const {
     data: { user },
@@ -38,7 +38,7 @@ async function requireOperator() {
   return { supabase, user, operator: operator as Operator };
 }
 
-async function requireAdmin() {
+export async function requireAdmin() {
   const ctx = await requireOperator();
   if (ctx.operator.role !== 'admin') throw new Error('Se requiere rol de administrador');
   return ctx;
