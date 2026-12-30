@@ -2,10 +2,11 @@ import { createClient } from '@/app/lib/supabase/client';
 import { getSupabaseEnv } from '@/app/lib/supabase/env';
 
 // ============================================================
-// UPLOAD DIRECTO A SUPABASE STORAGE (cliente)
+// UPLOAD DIRECTO A SUPABASE STORAGE (cliente, vía XHR)
 // Sube el archivo desde el navegador directo al bucket público
-// "descargas" — evita el límite de ~1 MB del body de las
-// Server Actions para instaladores grandes (APK/EXE de decenas de MB).
+// "descargas" con progreso real (XMLHttpRequest.upload) — las
+// Server Actions tienen ~1 MB de límite y storage-js 2.x no
+// expone onUploadProgress en .upload().
 // RLS: solo operadores activos pueden escribir en el bucket.
 // ============================================================
 
@@ -31,9 +32,54 @@ async function sha256Hex(file: File): Promise<string> {
     .join('');
 }
 
+function xhrUpload(opts: {
+  endpoint: string;
+  anonKey: string;
+  token: string;
+  file: File;
+  onProgress?: (pct: number) => void;
+}): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', opts.endpoint);
+    xhr.setRequestHeader('apikey', opts.anonKey);
+    xhr.setRequestHeader('Authorization', `Bearer ${opts.token}`);
+    xhr.setRequestHeader('Content-Type', opts.file.type || 'application/octet-stream');
+    xhr.setRequestHeader('x-upsert', 'false');
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) {
+        opts.onProgress?.(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        opts.onProgress?.(100);
+        resolve();
+        return;
+      }
+      let msg = `Error ${xhr.status} al subir el archivo`;
+      try {
+        const body = JSON.parse(xhr.responseText) as { message?: string; error?: string };
+        msg = body.message || body.error || msg;
+      } catch {
+        /* respuesta no-JSON */
+      }
+      reject(new Error(msg));
+    };
+    xhr.onerror = () => reject(new Error('Error de red durante la subida'));
+    xhr.onabort = () => reject(new Error('Subida cancelada'));
+    xhr.send(opts.file);
+  });
+}
+
 export async function uploadToDescargasBucket(
   file: File,
-  opts: { scope: 'release' | 'icon'; appId: string; platform?: string },
+  opts: {
+    scope: 'release' | 'icon';
+    appId: string;
+    platform?: string;
+    onProgress?: (pct: number) => void;
+  },
 ): Promise<UploadResult> {
   if (file.size === 0) throw new Error('Archivo vacío');
   if (file.size > 500 * 1024 * 1024) throw new Error('El archivo supera 500 MB');
@@ -50,15 +96,16 @@ export async function uploadToDescargasBucket(
       ? `icons/${opts.appId}-${Date.now()}-${safeName}`
       : `releases/${opts.appId}/${opts.platform ?? 'web'}/${Date.now()}-${safeName}`;
 
-  const { error } = await supabase.storage
-    .from('descargas')
-    .upload(path, file, {
-      contentType: file.type || 'application/octet-stream',
-      upsert: false,
-    });
-  if (error) throw new Error(error.message);
+  const { url, anonKey } = getSupabaseEnv();
+  const encodedPath = path.split('/').map(encodeURIComponent).join('/');
+  await xhrUpload({
+    endpoint: `${url}/storage/v1/object/descargas/${encodedPath}`,
+    anonKey,
+    token: session.access_token,
+    file,
+    onProgress: opts.onProgress,
+  });
 
-  const { url } = getSupabaseEnv();
   return {
     path,
     url: `${url}/storage/v1/object/public/descargas/${path}`,

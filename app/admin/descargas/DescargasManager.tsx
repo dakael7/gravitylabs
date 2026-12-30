@@ -411,6 +411,9 @@ function AppEditorModal({
   const [slug, setSlug] = useState(app?.slug ?? '');
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadPct, setUploadPct] = useState(0);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadDone, setUploadDone] = useState(false);
 
   const appId = app?.id ?? 'new';
   const appReleases = releases.filter((r) => r.app_id === appId);
@@ -432,15 +435,20 @@ function AppEditorModal({
   async function handleIconFile(file: File | undefined) {
     if (!file) return;
     setUploading(true);
+    setUploadPct(0);
+    setUploadError(null);
+    setUploadDone(false);
     try {
       const res = await uploadToDescargasBucket(file, {
         scope: 'icon',
         appId,
+        onProgress: setUploadPct,
       });
       const input = document.querySelector<HTMLInputElement>('#app-icon-url');
       if (input) input.value = res.url;
+      setUploadDone(true);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Error al subir');
+      setUploadError(err instanceof Error ? err.message : 'Error al subir');
     } finally {
       setUploading(false);
     }
@@ -630,6 +638,25 @@ function AppEditorModal({
                   onChange={(e) => handleIconFile(e.target.files?.[0])}
                 />
               </div>
+              {uploading && (
+                <span className="mt-1 flex items-center gap-2 text-[11px] text-muted">
+                  <span className="h-1 w-24 overflow-hidden rounded-full bg-white/10">
+                    <span
+                      className="block h-full rounded-full bg-indigo-400 transition-[width] duration-200"
+                      style={{ width: `${uploadPct}%` }}
+                    />
+                  </span>
+                  {uploadPct}%
+                </span>
+              )}
+              {!uploading && uploadDone && (
+                <span className="mt-1 flex items-center gap-1 text-[11px] text-emerald-300">
+                  <Check size={12} /> Ícono subido
+                </span>
+              )}
+              {uploadError && (
+                <span className="mt-1 block text-[11px] text-red-300">{uploadError}</span>
+              )}
             </label>
             <label className={labelCls}>
               URL del logo completo
@@ -888,6 +915,9 @@ function ReleaseForm({
   const isNew = release === null;
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadPct, setUploadPct] = useState(0);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadDone, setUploadDone] = useState(false);
   const [fileUrl, setFileUrl] = useState(release?.file_url ?? '');
   const [sizeLabel, setSizeLabel] = useState(release?.size_label ?? '');
   const [sizeBytes, setSizeBytes] = useState<number | null>(release?.size_bytes ?? null);
@@ -897,19 +927,24 @@ function ReleaseForm({
   async function handleFile(file: File | undefined) {
     if (!file) return;
     setUploading(true);
+    setUploadPct(0);
+    setUploadError(null);
+    setUploadDone(false);
     try {
       const res = await uploadToDescargasBucket(file, {
         scope: 'release',
         appId,
         platform,
+        onProgress: setUploadPct,
       });
       setFileUrl(res.url);
       setSizeLabel(res.sizeLabel);
       setSizeBytes(res.sizeBytes);
       setChecksum(res.sha256);
       setExternal(false);
+      setUploadDone(true);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Error al subir');
+      setUploadError(err instanceof Error ? err.message : 'Error al subir el archivo');
     } finally {
       setUploading(false);
     }
@@ -995,6 +1030,25 @@ function ReleaseForm({
             className="hidden"
             onChange={(e) => handleFile(e.target.files?.[0])}
           />
+          {uploading && (
+            <span className="flex items-center gap-2 text-xs text-muted">
+              <span className="h-1.5 w-28 overflow-hidden rounded-full bg-white/10">
+                <span
+                  className="block h-full rounded-full bg-indigo-400 transition-[width] duration-200"
+                  style={{ width: `${uploadPct}%` }}
+                />
+              </span>
+              {uploadPct}%
+            </span>
+          )}
+          {!uploading && uploadDone && (
+            <span className="flex items-center gap-1 text-xs text-emerald-300">
+              <Check size={13} /> Archivo subido correctamente
+            </span>
+          )}
+          {uploadError && (
+            <span className="text-xs text-red-300">{uploadError}</span>
+          )}
           {fileUrl && (
             <span className="max-w-[280px] truncate font-mono text-[11px] text-emerald-300" title={fileUrl}>
               {fileUrl.split('/').pop()}
