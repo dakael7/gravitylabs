@@ -7,6 +7,9 @@ import {
   markRead,
   scanOperationalAlerts,
   unreadCount,
+  deleteNotification,
+  deleteReadNotifications,
+  purgeOldNotifications,
 } from './lib/notifications';
 
 export interface NotificationItem {
@@ -24,6 +27,7 @@ export interface NotificationItem {
 export async function getNotifications() {
   const { supabase } = await requireOperator();
   await scanOperationalAlerts(supabase).catch(() => {});
+  await purgeOldNotifications(supabase).catch(() => {});
   const [items, unread] = await Promise.all([
     listNotifications(supabase, 50),
     unreadCount(supabase),
@@ -39,4 +43,14 @@ export async function markNotificationRead(id: string) {
 export async function markAllNotificationsRead() {
   const { supabase } = await requireOperator();
   await markAllRead(supabase);
+}
+
+export async function deleteNotificationAction(id: string) {
+  const { supabase } = await requireOperator();
+  await deleteNotification(supabase, id);
+}
+
+export async function clearReadNotificationsAction() {
+  const { supabase } = await requireOperator();
+  await deleteReadNotifications(supabase);
 }

@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { Bell, CheckCheck } from 'lucide-react';
+import { Bell, CheckCheck, Trash2 } from 'lucide-react';
 import {
   getNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  deleteNotificationAction,
+  clearReadNotificationsAction,
   type NotificationItem,
 } from '../notifications-actions';
 
@@ -92,6 +94,17 @@ export function NotificationBell() {
     void markAllNotificationsRead();
   }
 
+  function onDelete(item: NotificationItem) {
+    setItems((l) => l.filter((x) => x.id !== item.id));
+    if (!item.read_at) setUnread((u) => Math.max(0, u - 1));
+    void deleteNotificationAction(item.id).catch(() => refresh());
+  }
+
+  function onClearRead() {
+    setItems((l) => l.filter((x) => !x.read_at));
+    void clearReadNotificationsAction().catch(() => refresh());
+  }
+
   // En la página dedicada de Entrophy la campana estorbaría el header del chat.
   if (pathname === '/admin/asistente') return null;
 
@@ -120,26 +133,42 @@ export function NotificationBell() {
             <p className="text-xs font-semibold uppercase tracking-wider text-muted">
               Notificaciones{unread > 0 ? ` · ${unread} nuevas` : ''}
             </p>
-            {unread > 0 && (
-              <button
-                type="button"
-                onClick={onMarkAll}
-                className="flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200"
-              >
-                <CheckCheck size={12} /> Marcar todas
-              </button>
-            )}
+            <div className="flex items-center gap-3">
+              {items.some((n) => n.read_at) && (
+                <button
+                  type="button"
+                  onClick={onClearRead}
+                  title="Borrar notificaciones leídas"
+                  className="flex items-center gap-1 text-[11px] text-muted hover:text-red-300"
+                >
+                  <Trash2 size={12} /> Borrar leídas
+                </button>
+              )}
+              {unread > 0 && (
+                <button
+                  type="button"
+                  onClick={onMarkAll}
+                  className="flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200"
+                >
+                  <CheckCheck size={12} /> Marcar todas
+                </button>
+              )}
+            </div>
           </div>
           <div className="max-h-[380px] overflow-y-auto">
             {items.length === 0 && (
               <p className="p-4 text-xs text-muted">Sin notificaciones por ahora.</p>
             )}
             {items.map((n) => (
-              <button
+              <div
                 key={n.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() => onItem(n)}
-                className={`flex w-full items-start gap-3 border-b border-space-border/50 px-4 py-3 text-left transition-colors hover:bg-white/[0.03] ${
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') onItem(n);
+                }}
+                className={`group flex w-full cursor-pointer items-start gap-3 border-b border-space-border/50 px-4 py-3 text-left transition-colors hover:bg-white/[0.03] ${
                   n.read_at ? 'opacity-55' : ''
                 }`}
               >
@@ -154,7 +183,18 @@ export function NotificationBell() {
                   <span className="mt-1 block text-[10px] text-muted/70">{timeAgo(n.created_at)}</span>
                 </span>
                 {!n.read_at && <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />}
-              </button>
+                <button
+                  type="button"
+                  aria-label="Eliminar notificación"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDelete(n);
+                  }}
+                  className="mt-0.5 shrink-0 rounded p-0.5 text-muted/50 opacity-0 transition-opacity hover:text-red-300 group-hover:opacity-100"
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
             ))}
           </div>
         </div>

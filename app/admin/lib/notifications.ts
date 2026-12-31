@@ -25,13 +25,18 @@ export async function notify(input: NotifyInput) {
     } = await supabase.auth.getUser();
 
     if (input.dedupeKey) {
+      // Dedupe con ventana de 24h: si ya existe una notificación con la
+      // misma clave (leída o no) en las últimas 24h, no se repite.
+      // Sin esto, marcarla como leída hacía que el siguiente escaneo
+      // la volviera a crear (parecía que "se duplicaba").
+      const since = new Date(Date.now() - 24 * 3600e3).toISOString();
       const { data: existing } = await supabase
         .from('admin_notifications')
         .select('id')
         .eq('dedupe_key', input.dedupeKey)
-        .is('read_at', null)
+        .gte('created_at', since)
         .limit(1);
-      if (existing?.length) return; // ya hay una sin leer con esa clave
+      if (existing?.length) return;
     }
 
     await supabase.from('admin_notifications').insert({
@@ -81,6 +86,30 @@ export async function markAllRead(supabase: SupabaseClient) {
     .update({ read_at: new Date().toISOString() })
     .is('read_at', null);
   if (error) throw new Error(error.message);
+}
+
+export async function deleteNotification(supabase: SupabaseClient, id: string) {
+  const { error } = await supabase.from('admin_notifications').delete().eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteReadNotifications(supabase: SupabaseClient) {
+  const { error } = await supabase
+    .from('admin_notifications')
+    .delete()
+    .not('read_at', 'is', null);
+  if (error) throw new Error(error.message);
+}
+
+// Expiración: las leídas se conservan 30 días; cualquier notificación
+// (incluso sin leer) expira a los 90 días para no acumular historial.
+export async function purgeOldNotifications(supabase: SupabaseClient) {
+  const readCutoff = new Date(Date.now() - 30 * 864e5).toISOString();
+  const anyCutoff = new Date(Date.now() - 90 * 864e5).toISOString();
+  await supabase
+    .from('admin_notifications')
+    .delete()
+    .or(`read_at.lt.${readCutoff},created_at.lt.${anyCutoff}`);
 }
 
 // ---------------------------------------------------------------
