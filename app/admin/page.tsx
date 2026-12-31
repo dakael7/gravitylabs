@@ -14,7 +14,9 @@ export default async function AdminDashboard() {
   // Si el usuario no tiene fila en operators, el layout ya muestra
   // "Cuenta no autorizada"; aquí solo contamos datos.
 
-  const [clientsRes, licensesRes, pendingRes] = await Promise.all([
+  // eslint-disable-next-line react-hooks/purity -- server component: la fecha se evalúa por request
+  const since24 = new Date(Date.now() - 864e5).toISOString();
+  const [clientsRes, licensesRes, pendingRes, dlTotalRes, dl24Res] = await Promise.all([
     supabase.from('clients').select('id', { count: 'exact', head: true }).eq('active', true),
     supabase.from('v_licenses').select('*').order('created_at', { ascending: false }).limit(500),
     supabase
@@ -23,6 +25,11 @@ export default async function AdminDashboard() {
       .in('effective_status', ['pending_payment', 'expiring_soon', 'expired'])
       .order('expires_at', { ascending: true })
       .limit(50),
+    supabase.from('download_events').select('id', { count: 'exact', head: true }),
+    supabase
+      .from('download_events')
+      .select('id', { count: 'exact', head: true })
+      .gte('created_at', since24),
   ]);
 
   const licenses = (licensesRes.data ?? []) as License[];
@@ -37,6 +44,8 @@ export default async function AdminDashboard() {
     { label: 'Pendientes de aprobación', value: countBy('pending'), href: '/admin/licencias?estado=pending' },
     { label: 'Pendientes de pago', value: countBy('pending_payment'), href: '/admin/cobranza' },
     { label: 'Suspendidas', value: countBy('suspended'), href: '/admin/licencias' },
+    { label: 'Descargas (24h)', value: dl24Res.count ?? 0, href: '/admin/reportes/descargas-publicas' },
+    { label: 'Descargas totales', value: dlTotalRes.count ?? 0, href: '/admin/reportes/descargas-publicas' },
   ];
 
   return (

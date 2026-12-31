@@ -201,16 +201,79 @@ function metaText(v: ReleaseVariant): string {
 }
 
 // ============================================================
+// ANALÍTICA DE DESCARGAS (pública)
+// ============================================================
+
+let statsCache: Promise<Record<string, number> | null> | null = null;
+
+function fetchDownloadStats(): Promise<Record<string, number> | null> {
+  if (!statsCache) {
+    statsCache = fetch("/api/descargas/stats")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => (d?.byApp && typeof d.byApp === "object" ? (d.byApp as Record<string, number>) : null))
+      .catch(() => null);
+  }
+  return statsCache;
+}
+
+function trackDownload(appSlug: string, releaseKey: string, platform: string) {
+  try {
+    const body = JSON.stringify({ app: appSlug, release: releaseKey, platform });
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon("/api/descargas/track", new Blob([body], { type: "application/json" }));
+    } else {
+      void fetch("/api/descargas/track", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+        keepalive: true,
+      }).catch(() => {});
+    }
+  } catch {
+    // El tracking nunca interrumpe la descarga.
+  }
+}
+
+function DownloadCount({ slug }: { slug: string }) {
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void fetchDownloadStats().then((byApp) => {
+      if (!alive || !byApp) return;
+      const n = byApp[slug];
+      if (n) setCount(n);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [slug]);
+  if (!count) return null;
+  return (
+    <span
+      className="ml-1.5 inline-flex items-center gap-1 rounded-full border border-white/10 px-1.5 py-0.5 text-[10px] text-[var(--color-muted)]"
+      title={`${count} descarga(s) registrada(s)`}
+    >
+      <Download size={9} aria-hidden="true" />
+      {count}
+    </span>
+  );
+}
+
+// ============================================================
 // BOTÓN DE DESCARGA CON MICRO-INTERACCIÓN
 // ============================================================
 
 function DownloadButton({
   variant,
   appName,
+  appSlug,
+  platform,
   onDone,
 }: {
   variant: ReleaseVariant;
   appName: string;
+  appSlug: string;
+  platform: string;
   onDone: () => void;
 }) {
   const [phase, setPhase] = useState<"idle" | "busy" | "done">("idle");
@@ -249,6 +312,7 @@ function DownloadButton({
           e.preventDefault();
           return;
         }
+        trackDownload(appSlug, variant.id, platform);
         setPhase("busy");
         setProgress(8);
       }}
@@ -289,6 +353,7 @@ function DownloadButton({
 
 function AppRow({
   item,
+  platform,
   selectedVariant,
   onSelectVariant,
   onInspect,
@@ -296,6 +361,7 @@ function AppRow({
   hero,
 }: {
   item: PlatformApp;
+  platform: string;
   selectedVariant: ReleaseVariant | null;
   onSelectVariant: (variantId: string) => void;
   onInspect: (app: CatalogApp) => void;
@@ -348,6 +414,7 @@ function AppRow({
           ) : (
             <span className="font-display font-semibold text-[15px] text-[var(--color-bone)] truncate">
               {app.name}
+              <DownloadCount slug={app.id} />
             </span>
           )}
           <span className="text-[11px] text-[var(--color-muted)]/60 truncate flex-shrink-0">
@@ -415,6 +482,8 @@ function AppRow({
             <DownloadButton
               variant={v}
               appName={app.name}
+              appSlug={app.id}
+              platform={platform}
               onDone={() => setDownloaded(true)}
             />
           </>
@@ -452,6 +521,7 @@ function InspectorDrawer({
         <div>
           <h4 className="font-display font-bold text-base text-[var(--color-bone)]">
             {app.name}
+            <DownloadCount slug={app.id} />
           </h4>
           <p className="text-xs text-[var(--color-muted)]">
             {platformLabel}
@@ -845,6 +915,7 @@ function DownloadsModal({
                   <AppRow
                     key={item.app.id}
                     item={item}
+                    platform={tab}
                     hero={isHero}
                     selectedVariant={selectedVariantFor(item.app)}
                     onSelectVariant={(variantId) =>
