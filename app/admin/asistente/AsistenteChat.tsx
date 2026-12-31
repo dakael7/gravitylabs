@@ -497,6 +497,11 @@ export function AsistenteChat({
     }
   };
 
+  // El composer alinea todo por el centro mientras el textarea ocupe
+  // una sola línea; al crecer a varias (Shift+Enter) pasa a items-end
+  // para que los botones acompañen al borde inferior del texto.
+  const isMultiline = input.includes('\n');
+
   const composerForm = (
     <div className="w-full">
       {/* Chips activos: contexto y adjuntos (viajan como sufijo en el
@@ -576,8 +581,8 @@ export function AsistenteChat({
         }}
         className={
           showEmpty
-            ? 'entrophy-composer entrophy-composer-pill relative z-10 flex w-full items-end gap-2.5 rounded-3xl border border-[#a3b545]/25 bg-black/40 p-2 backdrop-blur-md'
-            : 'entrophy-composer entrophy-composer-pill relative z-[1] mx-3 mb-3 mt-auto flex w-[calc(100%-1.5rem)] items-end gap-2.5 self-center rounded-3xl border border-[#a3b545]/15 bg-black/40 p-2 backdrop-blur-md'
+            ? `entrophy-composer entrophy-composer-pill relative z-10 flex w-full ${isMultiline ? 'items-end' : 'items-center'} gap-2.5 rounded-3xl border border-[#a3b545]/25 bg-black/40 px-3 py-2 backdrop-blur-md`
+            : `entrophy-composer entrophy-composer-pill relative z-[1] mx-3 mb-3 mt-auto flex w-[calc(100%-1.5rem)] ${isMultiline ? 'items-end' : 'items-center'} gap-2.5 self-center rounded-3xl border border-[#a3b545]/15 bg-black/40 px-3 py-2 backdrop-blur-md`
         }
       >
         {/* Adjuntar (stub): el backend aún no procesa binarios; el nombre
@@ -587,7 +592,7 @@ export function AsistenteChat({
           onClick={() => fileRef.current?.click()}
           title="Adjuntar archivo (el contenido se referencia por nombre)"
           aria-label="Adjuntar archivo"
-          className="mb-0.5 shrink-0 rounded-xl p-2 text-muted transition-colors hover:bg-white/10 hover:text-bone focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545]"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-white/10 hover:text-bone focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545]"
         >
           <Paperclip size={16} />
         </button>
@@ -614,7 +619,7 @@ export function AsistenteChat({
           title="Chips de contexto"
           aria-label="Alternar chips de contexto"
           aria-pressed={showCtxPresets}
-          className={`mb-0.5 shrink-0 rounded-xl p-2 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545] ${
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545] ${
             ctxChips.length > 0 || showCtxPresets
               ? 'bg-[#a3b545]/15 text-[#cfe08a]'
               : 'text-muted hover:bg-white/10 hover:text-bone'
@@ -623,6 +628,11 @@ export function AsistenteChat({
           <Tag size={16} />
         </button>
         <div className="group/field relative min-w-0 flex-1">
+          {/* Una sola línea: py-1.5 + leading-6 ≈ 36px de alto, igual
+              que los botones h-9, así todo comparte el eje vertical.
+              my-0 evita márgenes que desalineen el placeholder.
+              Clases explícitas (sin inputCls): evita que px/py de la
+              clase compartida pisen el alto exacto de 36px. */}
           <textarea
             ref={taRef}
             value={input}
@@ -649,7 +659,7 @@ export function AsistenteChat({
             placeholder="Pregúntale a Entrophy…"
             rows={1}
             maxLength={8000}
-            className={`${inputCls} resize-none overflow-hidden border-0 bg-transparent px-2 py-2 leading-6 focus:border-0`}
+            className="my-0 w-full resize-none overflow-hidden border-0 bg-transparent px-2 py-1.5 text-sm leading-6 text-bone outline-none focus:border-0"
           />
           {/* Badge sutil del atajo "/" — aparece solo con el foco */}
           <span className="pointer-events-none absolute bottom-1.5 right-2 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[9px] text-muted/70 opacity-0 transition-opacity duration-150 group-focus-within/field:opacity-100">
