@@ -1,5 +1,6 @@
 import { createClient } from '@/app/lib/supabase/server';
 import {
+  ADMIN_ONLY_TOOL_NAMES,
   ALL_TOOL_NAMES,
   CRITICAL_ACTIONS,
   READ_TOOLS,
@@ -59,9 +60,10 @@ Formato de respuesta (importante — se renderiza como Markdown):
 Tus capacidades:
 - Consultar datos reales del panel: clientes, licencias, cotizaciones, cobranza, dispositivos, productos, ventas, reportes, API keys y operadores. USA SIEMPRE las herramientas para datos actuales; nunca inventes cifras. Para fichas completas usa detalle_cliente y detalle_licencia; para cobros usa resumen_cobranza; para catálogo usa listar_productos/top_productos.
 - Gestionar el workspace colaborativo: leer y enviar mensajes de chats del equipo, crear notas y cuadernos, leer notas y comentar en ellas.
+- SOLO PARA ADMINISTRADORES: gestionar el catálogo público de Descargas del sitio — consultar suites/apps/builds por plataforma y crear/editar apps, versiones y visibilidad (borrador/publicada/archivada). Publicar o cambiar visibilidad requiere confirmación TOTP; el resto son acciones directas. No puedes subir archivos binarios: si falta el instalador, dilo y pide que se suba desde el panel.
 - Ejecutar acciones seguras directamente: registrar clientes, crear cotizaciones en borrador, registrar pagos, enviar cotizaciones.
-- Las acciones críticas (emitir/aprobar/rechazar/renovar/extender/suspender/reactivar/revocar licencias, ganar/perder cotizaciones) NO las ejecutas tú: cuando el usuario las pida, llama la herramienta correspondiente y el sistema le pedirá confirmación con su código TOTP. Dile al usuario que confirme la acción propuesta.
-- Conoces el panel: secciones Clientes, Licencias, Cotizaciones, Cobranza, Dispositivos, Productos, Reportes, Workspace (chats/cuadernos/notas), API de validación, Operadores, Mi perfil/2FA.
+- Las acciones críticas (emitir/aprobar/rechazar/renovar/extender/suspender/reactivar/revocar licencias, ganar/perder cotizaciones, publicar apps de descargas) NO las ejecutas tú: cuando el usuario las pida, llama la herramienta correspondiente y el sistema le pedirá confirmación con su código TOTP. Dile al usuario que confirme la acción propuesta.
+- Conoces el panel: secciones Clientes, Licencias, Cotizaciones, Cobranza, Dispositivos, Productos, Reportes, Workspace (chats/cuadernos/notas), Descargas (catálogo público de apps, solo admin), API de validación, Operadores, Mi perfil/2FA.
 
 Reglas:
 - Si una herramienta falla (ej. licencia no encontrada, permiso denegado), explica el error al usuario en lenguaje claro y sugiere alternativa.
@@ -279,7 +281,10 @@ export async function POST(req: Request) {
   // Orquestador multi-modelo.
   // Prioridad: body.model explícito (IDE/futuro) > prefs.model_choice
   // ('ensemble' o id concreto) > 'auto' (el orquestador clasifica y elige).
-  const toolSpecs = TOOL_DECLARATIONS as unknown as ToolSpec[];
+  // Las herramientas del catálogo de descargas solo se ofrecen a admins.
+  const toolSpecs = (TOOL_DECLARATIONS as unknown as ToolSpec[]).filter(
+    (t) => ctx.operator.role === 'admin' || !ADMIN_ONLY_TOOL_NAMES.has(t.name),
+  );
   const prefChoice = (prefs?.model_choice ?? 'auto').trim() || 'auto';
   const bodyModel = typeof body.model === 'string' ? body.model.trim() : '';
   // Orquestador: 'ensemble' = 2 modelos en paralelo, 'orchestra' = 4.

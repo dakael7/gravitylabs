@@ -75,6 +75,71 @@ function maskDeep(value: unknown, ctx: ToolContext): unknown {
 
 const lim = (n = 10) => Math.min(Math.max(n, 1), 50);
 
+// ---------- Catálogo de descargas (solo rol admin) ----------
+
+function requireAdminAi(ctx: ToolContext) {
+  if (ctx.operator.role !== 'admin') {
+    throw new Error('Esta acción del catálogo de descargas requiere rol de administrador.');
+  }
+}
+
+function slugifyAi(s: string) {
+  return s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+async function findDownloadSuite(ctx: ToolContext, name: string) {
+  const { data } = await ctx.supabase
+    .from('download_suites')
+    .select('id, name, tagline')
+    .ilike('name', `%${name.trim()}%`)
+    .limit(5);
+  if (!data?.length) throw new Error(`No encontré la suite "${name}"`);
+  if (data.length > 1) {
+    throw new Error(`Varias suites coinciden: ${data.map((s) => s.name).join(', ')}`);
+  }
+  return data[0];
+}
+
+async function findDownloadApp(ctx: ToolContext, nameOrSlug: string) {
+  const q = nameOrSlug.trim();
+  const { data } = await ctx.supabase
+    .from('download_apps')
+    .select('id, suite_id, name, slug, tagline, category, status, visibility, icon_url, logo_url, sort_order')
+    .or(`slug.eq.${slugifyAi(q)},name.ilike.%${q}%`)
+    .limit(5);
+  if (!data?.length) throw new Error(`No encontré la app de descargas "${nameOrSlug}"`);
+  if (data.length > 1) {
+    throw new Error(`Varias apps coinciden: ${data.map((a) => a.name).join(', ')}`);
+  }
+  return data[0];
+}
+
+async function findDownloadRelease(
+  ctx: ToolContext,
+  appId: string,
+  platform: string,
+  version?: string,
+) {
+  let query = ctx.supabase
+    .from('download_releases')
+    .select('*')
+    .eq('app_id', appId)
+    .eq('platform', platform)
+    .order('created_at', { ascending: false })
+    .limit(10);
+  if (version) query = query.eq('version', version);
+  const { data } = await query;
+  if (!data?.length) {
+    throw new Error(`No hay releases para esa app en ${platform}${version ? ` v${version}` : ''}`);
+  }
+  return data;
+}
+
 // ---------- Resolvers ----------
 
 async function findLicense(ctx: ToolContext, key: string) {
@@ -710,6 +775,91 @@ const READ_TOOLS: Record<string, (args: Record<string, unknown>, ctx: ToolContex
     );
     return sensitive({ operadores: rows }, ctx);
   },
+
+  // ---- Catálogo de descargas (público del sitio) ----
+  async catalogo_descargas(args, ctx) {
+    requireAdminAi(ctx);
+    const [{ data: suites }, { data: apps }, { data: releases }] = await Promise.all([
+      ctx.supabase
+        .from('download_suites')
+        .select('id, name, tagline, sort_order')
+        .order('sort_order'),
+      ctx.supabase
+        .from('download_apps')
+        .select('id, suite_id, name, slug, tagline, category, status, visibility, icon_url, logo_url, sort_order')
+        .order('sort_order'),
+      ctx.supabase
+        .from('download_releases')
+        .select(
+          'id, app_id, platform, version, label, format, channel, file_url, file_size_bytes, sha256, notes, requirements, network, hardware, button_label, is_active, is_default, sort_order',
+        )
+        .order('sort_order')
+        .order('created_at', { ascending: false }),
+    ]);
+
+    const filtro = args.app ? String(args.app).toLowerCase() : null;
+    const appsFiltradas = (apps ?? []).filter(
+      (a) => !filtro || a.name.toLowerCase().includes(filtro) || a.slug.includes(slugifyAi(filtro)),
+    );
+    const appIds = new Set(appsFiltradas.map((a) => a.id));
+    const releasesFiltradas = (releases ?? []).filter((r) => appIds.has(r.app_id));
+
+    const porApp = new Map<string, typeof releasesFiltradas>();
+    for (const r of releasesFiltradas) {
+      const list = porApp.get(r.app_id) ?? [];
+      list.push(r);
+      porApp.set(r.app_id, list);
+    }
+
+    const tree = (suites ?? [])
+      .map((s) => ({
+        suite: s.name,
+        tagline: s.tagline,
+        apps: appsFiltradas
+          .filter((a) => a.suite_id === s.id)
+          .map((a) => ({
+            nombre: a.name,
+            slug: a.slug,
+            tagline: a.tagline,
+            categoria: a.category,
+            estado: a.status,
+            visibilidad: a.visibility,
+            icono: a.icon_url,
+            builds: (porApp.get(a.id) ?? []).map((r) => ({
+              plataforma: r.platform,
+              version: r.version,
+              etiqueta: r.label,
+              formato: r.format,
+              canal: r.channel,
+              archivo: r.file_url,
+              tamano_bytes: r.file_size_bytes,
+              sha256: r.sha256,
+              notas: r.notes,
+              requisitos: r.requirements,
+              red: r.network,
+              hardware: r.hardware,
+              boton: r.button_label,
+              activa: r.is_active,
+              por_defecto: r.is_default,
+            })),
+          })),
+      }))
+      .filter((s) => s.apps.length > 0);
+
+    const sinSuite = appsFiltradas.filter((a) => !a.suite_id);
+    return {
+      suites: tree,
+      ...(sinSuite.length
+        ? {
+            apps_sin_suite: sinSuite.map((a) => ({
+              nombre: a.name,
+              slug: a.slug,
+              visibilidad: a.visibility,
+            })),
+          }
+        : {}),
+    };
+  },
 };
 
 // ---------------------------------------------------------------
@@ -870,6 +1020,140 @@ const SAFE_ACTIONS: Record<string, (args: Record<string, unknown>, ctx: ToolCont
     if (error) throw new Error(error.message);
     return { ok: true, memoria: key };
   },
+
+  // ---- Catálogo de descargas (solo admin) ----
+  async crear_suite_descargas(args, ctx) {
+    requireAdminAi(ctx);
+    const name = String(args.nombre ?? args.name ?? '').trim();
+    if (!name) throw new Error('La suite necesita un nombre');
+    const { data, error } = await ctx.supabase
+      .from('download_suites')
+      .insert({
+        name,
+        tagline: args.tagline ? String(args.tagline) : null,
+        sort_order: Number(args.orden) || 0,
+      })
+      .select('id')
+      .single();
+    if (error) throw new Error(error.message);
+    return { ok: true, suite: { id: data.id, nombre: name } };
+  },
+
+  async crear_app_descarga(args, ctx) {
+    requireAdminAi(ctx);
+    const name = String(args.nombre ?? args.name ?? '').trim();
+    if (!name) throw new Error('La app necesita un nombre');
+    let suite_id: string | null = null;
+    if (args.suite) suite_id = (await findDownloadSuite(ctx, String(args.suite))).id;
+    const slug = slugifyAi(name);
+    const { data, error } = await ctx.supabase
+      .from('download_apps')
+      .insert({
+        suite_id,
+        name,
+        slug,
+        tagline: args.tagline ? String(args.tagline) : null,
+        category: args.categoria ? String(args.categoria) : 'app',
+        status: ['available', 'coming_soon', 'beta'].includes(String(args.estado))
+          ? String(args.estado)
+          : 'available',
+        visibility: 'draft',
+        icon_url: args.icono ? String(args.icono) : null,
+        logo_url: args.logo ? String(args.logo) : null,
+        sort_order: Number(args.orden) || 0,
+      })
+      .select('id')
+      .single();
+    if (error) throw new Error(error.message);
+    return {
+      ok: true,
+      app: { id: data.id, nombre: name, slug, visibilidad: 'draft' },
+      nota: 'Creada como borrador. Usa cambiar_visibilidad_app_descarga para publicarla.',
+    };
+  },
+
+  async actualizar_app_descarga(args, ctx) {
+    requireAdminAi(ctx);
+    const app = await findDownloadApp(ctx, String(args.app ?? args.aplicacion ?? ''));
+    const patch: Record<string, unknown> = {};
+    if (args.nombre !== undefined) patch.name = String(args.nombre);
+    if (args.tagline !== undefined) patch.tagline = args.tagline ? String(args.tagline) : null;
+    if (args.categoria !== undefined) patch.category = String(args.categoria);
+    if (args.estado !== undefined && ['available', 'coming_soon', 'beta'].includes(String(args.estado))) {
+      patch.status = String(args.estado);
+    }
+    if (args.icono !== undefined) patch.icon_url = args.icono ? String(args.icono) : null;
+    if (args.logo !== undefined) patch.logo_url = args.logo ? String(args.logo) : null;
+    if (args.orden !== undefined) patch.sort_order = Number(args.orden) || 0;
+    if (!Object.keys(patch).length) throw new Error('No indicaste campos a actualizar');
+    const { error } = await ctx.supabase.from('download_apps').update(patch).eq('id', app.id);
+    if (error) throw new Error(error.message);
+    return { ok: true, app: app.name, campos: Object.keys(patch) };
+  },
+
+  async guardar_release_descarga(args, ctx) {
+    requireAdminAi(ctx);
+    const app = await findDownloadApp(ctx, String(args.app ?? args.aplicacion ?? ''));
+    const platform = String(args.plataforma ?? args.platform ?? '').trim().toLowerCase();
+    if (!['windows', 'android', 'macos', 'linux', 'ios', 'web'].includes(platform)) {
+      throw new Error('plataforma debe ser windows, android, macos, linux, ios o web');
+    }
+    const version = String(args.version ?? '').trim().replace(/^v/i, '');
+    if (!version) throw new Error('La versión es obligatoria (ej. 1.0.0)');
+
+    const existing = await findDownloadRelease(ctx, app.id, platform, version).catch(() => []);
+    const patch: Record<string, unknown> = {
+      app_id: app.id,
+      platform,
+      version,
+      label: args.etiqueta ? String(args.etiqueta) : `${platform.toUpperCase()} · ${version}`,
+      format: args.formato ? String(args.formato).toUpperCase() : null,
+      channel: args.canal ? String(args.canal) : 'Descarga directa',
+      file_url: args.archivo ? String(args.archivo) : existing[0]?.file_url ?? null,
+      file_size_bytes: args.tamano_bytes !== undefined ? Number(args.tamano_bytes) : existing[0]?.file_size_bytes ?? null,
+      sha256: args.sha256 ? String(args.sha256) : existing[0]?.sha256 ?? null,
+      notes: args.notas ? String(args.notas) : existing[0]?.notes ?? null,
+      requirements: args.requisitos ? String(args.requisitos) : existing[0]?.requirements ?? null,
+      network: args.red ? String(args.red) : existing[0]?.network ?? null,
+      hardware: args.hardware ? String(args.hardware) : existing[0]?.hardware ?? null,
+      button_label: args.boton ? String(args.boton) : existing[0]?.button_label ?? null,
+      is_active: args.activa !== undefined ? Boolean(args.activa) : existing[0]?.is_active ?? true,
+      is_default: args.por_defecto !== undefined ? Boolean(args.por_defecto) : existing[0]?.is_default ?? false,
+      sort_order: Number(args.orden) || 0,
+    };
+
+    // is_default es exclusivo por app+plataforma
+    if (patch.is_default === true) {
+      await ctx.supabase
+        .from('download_releases')
+        .update({ is_default: false })
+        .eq('app_id', app.id)
+        .eq('platform', platform);
+    }
+
+    const { error } = existing[0]
+      ? await ctx.supabase.from('download_releases').update(patch).eq('id', existing[0].id)
+      : await ctx.supabase.from('download_releases').insert(patch);
+    if (error) throw new Error(error.message);
+    return {
+      ok: true,
+      release: { app: app.name, plataforma: platform, version },
+      accion: existing[0] ? 'actualizada' : 'creada',
+    };
+  },
+
+  async eliminar_release_descarga(args, ctx) {
+    requireAdminAi(ctx);
+    const app = await findDownloadApp(ctx, String(args.app ?? args.aplicacion ?? ''));
+    const platform = String(args.plataforma ?? args.platform ?? '').trim().toLowerCase();
+    const version = String(args.version ?? '').trim().replace(/^v/i, '');
+    const releases = await findDownloadRelease(ctx, app.id, platform, version || undefined);
+    const target = releases[0];
+    if (!target) throw new Error('No encontré esa versión');
+    const { error } = await ctx.supabase.from('download_releases').delete().eq('id', target.id);
+    if (error) throw new Error(error.message);
+    return { ok: true, eliminado: { app: app.name, plataforma: platform, version: target.version } };
+  },
 };
 
 // ---------------------------------------------------------------
@@ -1021,6 +1305,28 @@ export const CRITICAL_ACTIONS: Record<string, CriticalActionDef> = {
       const q = await findQuote(ctx, String(args.quote_number));
       await loseQuote(q.id, String(args.motivo ?? 'Perdida desde el asistente'));
       return { cotizacion: q.quote_number, estado: 'perdida' };
+    },
+  },
+
+  // ---- Catálogo de descargas (solo admin, requiere TOTP) ----
+  cambiar_visibilidad_app_descarga: {
+    async summary(args, ctx) {
+      const app = await findDownloadApp(ctx, String(args.app ?? args.aplicacion ?? ''));
+      return `Cambiar visibilidad de "${app.name}" a ${String(args.visibilidad ?? '?')} en el catálogo público de descargas`;
+    },
+    async run(args, ctx) {
+      requireAdminAi(ctx);
+      const app = await findDownloadApp(ctx, String(args.app ?? args.aplicacion ?? ''));
+      const vis = String(args.visibilidad ?? '').trim();
+      if (!['draft', 'published', 'archived'].includes(vis)) {
+        throw new Error('visibilidad debe ser draft, published o archived');
+      }
+      const { error } = await ctx.supabase
+        .from('download_apps')
+        .update({ visibility: vis })
+        .eq('id', app.id);
+      if (error) throw new Error(error.message);
+      return { ok: true, app: app.name, visibilidad: vis };
     },
   },
 
@@ -1261,6 +1567,89 @@ export const TOOL_DECLARATIONS = [
       valor: str('Lo que debes recordar'),
     }, ['clave', 'valor']),
   },
+  // ---- Catálogo de descargas (solo administradores) ----
+  {
+    name: 'catalogo_descargas',
+    description: 'SOLO ADMIN: árbol completo del catálogo público de descargas: suites → apps → builds por plataforma (versión, formato, canal, archivo, tamaño, notas, activa/por defecto, visibilidad). Filtra por nombre de app.',
+    parameters: obj({ app: str('Nombre o slug de app para filtrar (opcional)') }),
+  },
+  {
+    name: 'crear_suite_descargas',
+    description: 'SOLO ADMIN: crea una suite/ecosistema nuevo para agrupar apps de descargas (ej. VELVET, Gravity Labs, Utilidad).',
+    parameters: obj({
+      nombre: str('Nombre de la suite'),
+      tagline: str('Subtítulo breve (opcional)'),
+      orden: num('Orden de aparición (opcional)'),
+    }, ['nombre']),
+  },
+  {
+    name: 'crear_app_descarga',
+    description: 'SOLO ADMIN: crea una app nueva en el catálogo de descargas. Siempre queda en borrador; para publicarla usa cambiar_visibilidad_app_descarga.',
+    parameters: obj({
+      nombre: str('Nombre de la app'),
+      suite: str('Nombre de la suite/ecosistema (ej. VELVET)'),
+      tagline: str('Descripción corta de 1 línea'),
+      categoria: str('Categoría: app, tool, game, otra (default app)'),
+      estado: str('Estado visible: available, coming_soon o beta'),
+      icono: str('URL del ícono cuadrado (opcional)'),
+      logo: str('URL del logo (opcional)'),
+      orden: num('Orden de aparición (opcional)'),
+    }, ['nombre']),
+  },
+  {
+    name: 'actualizar_app_descarga',
+    description: 'SOLO ADMIN: actualiza campos de una app del catálogo (nombre, tagline, categoría, estado, ícono, logo, orden). No cambia la visibilidad.',
+    parameters: obj({
+      app: str('Nombre o slug de la app'),
+      nombre: str('Nuevo nombre'),
+      tagline: str('Nueva descripción corta'),
+      categoria: str('Nueva categoría'),
+      estado: str('Nuevo estado: available, coming_soon, beta'),
+      icono: str('Nueva URL de ícono'),
+      logo: str('Nueva URL de logo'),
+      orden: num('Nuevo orden'),
+    }, ['app']),
+  },
+  {
+    name: 'guardar_release_descarga',
+    description: 'SOLO ADMIN: crea o actualiza un build/versión de una app para una plataforma (windows, android, macos, linux, ios, web). Si la versión ya existe la actualiza. por_defecto=true la marca como descarga principal de esa plataforma.',
+    parameters: obj({
+      app: str('Nombre o slug de la app'),
+      plataforma: str('windows, android, macos, linux, ios o web'),
+      version: str('Versión semántica, ej. 1.0.0'),
+      etiqueta: str('Etiqueta visible, ej. "APK · v1.0.0"'),
+      formato: str('Formato: EXE, MSI, APK, AAB, AppImage, URL, etc.'),
+      canal: str('Canal: "Descarga directa" o "Tienda"'),
+      archivo: str('URL del archivo instalador (subida desde el panel; la IA no sube binarios)'),
+      tamano_bytes: num('Tamaño en bytes'),
+      sha256: str('Hash SHA-256'),
+      notas: str('Notas/changelog de la versión'),
+      requisitos: str('Requisitos del sistema'),
+      red: str('Tipo de red requerida'),
+      hardware: str('Hardware requerido'),
+      boton: str('Texto del botón de descarga'),
+      activa: { type: 'BOOLEAN', description: 'Si el build está activo en el modal público' },
+      por_defecto: { type: 'BOOLEAN', description: 'Si es la versión por defecto de esa plataforma' },
+      orden: num('Orden'),
+    }, ['app', 'plataforma', 'version']),
+  },
+  {
+    name: 'eliminar_release_descarga',
+    description: 'SOLO ADMIN: elimina una versión/build del catálogo de descargas.',
+    parameters: obj({
+      app: str('Nombre o slug de la app'),
+      plataforma: str('Plataforma'),
+      version: str('Versión a eliminar (opcional: si se omite borra la más reciente)'),
+    }, ['app', 'plataforma']),
+  },
+  {
+    name: 'cambiar_visibilidad_app_descarga',
+    description: 'CRÍTICA, SOLO ADMIN: cambia la visibilidad pública de una app de descargas (draft=borrador oculto, published=visible en el modal, archived=archivada). Requiere confirmación TOTP.',
+    parameters: obj({
+      app: str('Nombre o slug de la app'),
+      visibilidad: str('draft, published o archived'),
+    }, ['app', 'visibilidad']),
+  },
   // ---- Acciones críticas (requieren confirmación TOTP) ----
   {
     name: 'emitir_licencia',
@@ -1344,6 +1733,17 @@ export const ALL_TOOL_NAMES = new Set([
   ...Object.keys(READ_TOOLS),
   ...Object.keys(SAFE_ACTIONS),
   ...Object.keys(CRITICAL_ACTIONS),
+]);
+
+// Herramientas del catálogo de descargas: solo se ofrecen a operadores admin.
+export const ADMIN_ONLY_TOOL_NAMES = new Set([
+  'catalogo_descargas',
+  'crear_suite_descargas',
+  'crear_app_descarga',
+  'actualizar_app_descarga',
+  'guardar_release_descarga',
+  'eliminar_release_descarga',
+  'cambiar_visibilidad_app_descarga',
 ]);
 
 export { READ_TOOLS, SAFE_ACTIONS };
