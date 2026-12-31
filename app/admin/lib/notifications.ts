@@ -25,11 +25,12 @@ export async function notify(input: NotifyInput) {
     } = await supabase.auth.getUser();
 
     if (input.dedupeKey) {
-      // Dedupe con ventana de 24h: si ya existe una notificación con la
-      // misma clave (leída o no) en las últimas 24h, no se repite.
-      // Sin esto, marcarla como leída hacía que el siguiente escaneo
-      // la volviera a crear (parecía que "se duplicaba").
-      const since = new Date(Date.now() - 24 * 3600e3).toISOString();
+      // Dedupe con ventana: las alertas de estado (alert:*) representan una
+      // condición persistente — una por semana basta. El resto (health, etc.)
+      // usa 24h. Sin esto, marcarla como leída hacía que el siguiente
+      // escaneo la volviera a crear (parecía que "se duplicaba").
+      const windowMs = input.dedupeKey.startsWith('alert:') ? 7 * 864e5 : 864e5;
+      const since = new Date(Date.now() - windowMs).toISOString();
       const { data: existing } = await supabase
         .from('admin_notifications')
         .select('id')
