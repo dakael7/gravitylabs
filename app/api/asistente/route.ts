@@ -19,6 +19,7 @@ import {
 } from '@/app/admin/lib/ai-client';
 import { ROLE_LABELS } from '@/app/admin/lib';
 import { NEEDS_TOTP } from '@/app/admin/lib/ai-tools';
+import { logDebug } from '@/app/admin/lib/debugLog';
 import { authedCtx } from './shared';
 
 // POST /api/asistente
@@ -157,9 +158,12 @@ export async function POST(req: Request) {
         ...toolCtxBase,
         elevated: true,
       } as ToolContext);
+      await logDebug('asistente', 'info', `Acción crítica ejecutada: ${name}`, { args });
       return json({ ok: true, result });
     } catch (err) {
-      return json({ ok: false, error: err instanceof Error ? err.message : 'Error al ejecutar la acción' }, 400);
+      const message = err instanceof Error ? err.message : 'Error al ejecutar la acción';
+      await logDebug('asistente', 'error', `Acción crítica falló: ${name} — ${message}`, { args });
+      return json({ ok: false, error: message }, 400);
     }
   }
 
@@ -684,6 +688,10 @@ export async function POST(req: Request) {
   } catch (err) {
     console.error('Entrophy model error', err);
     const detail = err instanceof Error ? err.message : String(err);
+    await logDebug('asistente', 'error', `Error de modelo: ${detail}`, {
+      mode: modeChoice,
+      strategy,
+    });
     return json({ error: 'Entrophy no pudo responder. Intenta de nuevo.', detail }, 502);
   }
 

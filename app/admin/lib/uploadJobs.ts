@@ -5,6 +5,7 @@ import {
   type UploadResult,
   type UploadScope,
 } from '../descargas/uploadClient';
+import { logClient } from './clientLog';
 
 // ============================================================
 // COLA DE SUBIDAS EN SEGUNDO PLANO
@@ -23,6 +24,7 @@ export interface UploadJob {
   platform?: string;
   fileSizeLabel: string;
   progress: number;
+  attempt: number;
   status: UploadJobStatus;
   error?: string;
   result?: UploadResult;
@@ -37,6 +39,7 @@ interface JobInternal {
     platform?: string;
     detail?: string;
     onProgress?: (pct: number) => void;
+    onAttempt?: (attempt: number) => void;
   };
 }
 
@@ -59,8 +62,10 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
+const getSnapshot = () => jobs;
+
 export function useUploadJobs(): UploadJob[] {
-  return useSyncExternalStore(subscribe, () => jobs);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 async function runJob(id: string): Promise<UploadResult> {
@@ -77,15 +82,36 @@ async function runJob(id: string): Promise<UploadResult> {
         setJob(id, { progress: pct });
         opts.onProgress?.(pct);
       },
+      onAttempt: (attempt) => {
+        setJob(id, { attempt });
+        opts.onAttempt?.(attempt);
+        logClient('cliente:uploads', 'warn', `Reintento de subida #${attempt + 1}: ${file.name}`, {
+          size: file.size,
+          appId: opts.appId,
+          platform: opts.platform,
+        });
+      },
     });
     setJob(id, { status: 'done', progress: 100, result });
+    logClient('cliente:uploads', 'info', `Subida completada: ${file.name}`, {
+      url: result.url,
+      size: result.sizeBytes,
+      sha256: result.sha256,
+    });
     return result;
   } catch (err) {
     const cancelled = controller.signal.aborted;
+    const message = err instanceof Error ? err.message : 'Error al subir';
     setJob(id, {
       status: cancelled ? 'cancelled' : 'error',
-      error: cancelled ? undefined : err instanceof Error ? err.message : 'Error al subir',
+      error: cancelled ? undefined : message,
     });
+    logClient(
+      'cliente:uploads',
+      cancelled ? 'warn' : 'error',
+      cancelled ? `Subida cancelada: ${file.name}` : `Subida falló: ${file.name} — ${message}`,
+      { size: file.size, appId: opts.appId, platform: opts.platform },
+    );
     throw err;
   }
 }
@@ -110,11 +136,18 @@ export function startUploadJob(input: {
     platform: input.platform,
     fileSizeLabel: formatBytes(file.size),
     progress: 0,
+    attempt: 0,
     status: 'uploading',
   };
   jobs = [...jobs, job];
   internals.set(id, { controller, file, opts: input });
   emit();
+  logClient('cliente:uploads', 'info', `Subida iniciada: ${file.name}`, {
+    size: file.size,
+    scope: input.scope,
+    appId: input.appId,
+    platform: input.platform,
+  });
   return runJob(id);
 }
 
@@ -122,7 +155,7 @@ export function retryUploadJob(id: string) {
   const internal = internals.get(id);
   if (!internal) return;
   internal.controller = new AbortController();
-  setJob(id, { status: 'uploading', progress: 0, error: undefined, result: undefined });
+  setJob(id, { status: 'uploading', progress: 0, attempt: 0, error: undefined, result: undefined });
   runJob(id).catch(() => {
     // El estado de error ya quedó reflejado en el job.
   });

@@ -12,6 +12,7 @@ import {
   MonitorSmartphone,
   Download,
   BarChart3,
+  Bug,
   FileText,
   Sparkles,
   MessagesSquare,
@@ -41,6 +42,7 @@ const NAV: { href: string; label: string; icon: LucideIcon; iconName: string; ad
   { href: '/admin/reportes', label: 'Reportes', icon: BarChart3, iconName: 'BarChart3', adminOnly: true },
   { href: '/admin/api-keys', label: 'API de validación', icon: KeySquare, iconName: 'KeySquare', adminOnly: true },
   { href: '/admin/operadores', label: 'Operadores', icon: UserCog, iconName: 'UserCog', adminOnly: true },
+  { href: '/admin/debug', label: 'Debug', icon: Bug, iconName: 'Bug', adminOnly: true },
   { href: '/admin/perfil', label: 'Mi perfil / 2FA', icon: ShieldCheck, iconName: 'ShieldCheck' },
 ];
 

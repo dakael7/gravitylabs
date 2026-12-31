@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   Copy,
@@ -78,10 +78,7 @@ function JobRow({ job }: { job: UploadJob }) {
             />
           </div>
           <p className="mt-1 text-[11px] text-muted">
-            {job.status === 'uploading' && `Subiendo… ${job.progress}%`}
-            {job.status === 'done' && 'Listo'}
-            {job.status === 'error' && (job.error ?? 'Error al subir')}
-            {job.status === 'cancelled' && 'Cancelado'}
+            <StatusLine job={job} />
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -129,6 +126,34 @@ function JobRow({ job }: { job: UploadJob }) {
       </div>
     </div>
   );
+}
+
+// Se monta solo mientras la subida está en 100%: si pasa >60s
+// el servidor sigue procesando el archivo.
+function AtHundred() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 60_000);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <>
+      {slow
+        ? 'Servidor procesando… puede tardar un momento'
+        : 'Subiendo… 100%'}
+    </>
+  );
+}
+
+function StatusLine({ job }: { job: UploadJob }) {
+  if (job.status === 'done') return <>Listo</>;
+  if (job.status === 'error') return <>{job.error ?? 'Error al subir'}</>;
+  if (job.status === 'cancelled') return <>Cancelado</>;
+  if (job.attempt > 0 && job.progress < 100) {
+    return <>Reintentando… (intento {job.attempt + 1}) · {job.progress}%</>;
+  }
+  if (job.progress >= 100) return <AtHundred />;
+  return <>Subiendo… {job.progress}%</>;
 }
 
 export function UploadJobsBar() {

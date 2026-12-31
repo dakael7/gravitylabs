@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { requireOperator } from '../actions';
+import { logDebug } from '../lib/debugLog';
 
 // ============================================================
 // CATÁLOGO DE DESCARGAS — server actions (panel admin)
@@ -18,6 +19,10 @@ function revalidateCatalog() {
 
 function assertPlatform(p: string): asserts p is DownloadPlatform {
   if (!PLATFORMS.includes(p as DownloadPlatform)) throw new Error(`Plataforma inválida: ${p}`);
+}
+
+function logCatalog(action: string, meta?: Record<string, unknown>) {
+  return logDebug('descargas', 'info', `Catálogo: ${action}`, meta);
 }
 
 // ---------- Suites ----------
@@ -43,6 +48,7 @@ export async function upsertSuite(input: SuiteInput) {
       .update(row)
       .eq('id', input.id);
     if (error) throw new Error(error.message);
+    await logCatalog(`suite actualizada: ${input.name}`);
     revalidateCatalog();
     return;
   }
@@ -52,6 +58,7 @@ export async function upsertSuite(input: SuiteInput) {
     .select('id')
     .single();
   if (error) throw new Error(error.message);
+  await logCatalog(`suite creada: ${input.name}`);
   revalidateCatalog();
   return data?.id as string | undefined;
 }
@@ -92,6 +99,10 @@ export async function upsertApp(input: AppInput) {
     : supabase.from('download_apps').insert(row);
   const { error } = await q;
   if (error) throw new Error(error.message);
+  await logCatalog(`${input.id ? 'app actualizada' : 'app creada'}: ${input.name}`, {
+    slug: input.slug,
+    visibility: input.visibility,
+  });
   revalidateCatalog();
 }
 
@@ -105,6 +116,7 @@ export async function setAppVisibility(
     .update({ visibility, updated_at: new Date().toISOString() })
     .eq('id', appId);
   if (error) throw new Error(error.message);
+  await logCatalog(`visibilidad app → ${visibility}`, { appId });
   revalidateCatalog();
 }
 
@@ -177,6 +189,10 @@ export async function upsertRelease(input: ReleaseInput) {
     : supabase.from('download_releases').insert(row);
   const { error } = await q;
   if (error) throw new Error(error.message);
+  await logCatalog(`release guardado: ${input.platform} v${input.version ?? ''}`, {
+    app_id: input.app_id,
+    file_url: input.file_url ?? null,
+  });
   revalidateCatalog();
 }
 
@@ -191,6 +207,7 @@ export async function setReleaseActive(id: string, isActive: boolean) {
     })
     .eq('id', id);
   if (error) throw new Error(error.message);
+  await logCatalog(`release ${isActive ? 'activado' : 'desactivado'}`, { id });
   revalidateCatalog();
 }
 
@@ -198,6 +215,7 @@ export async function deleteRelease(id: string) {
   const { supabase } = await requireOperator();
   const { error } = await supabase.from('download_releases').delete().eq('id', id);
   if (error) throw new Error(error.message);
+  await logCatalog('release eliminado', { id });
   revalidateCatalog();
 }
 
@@ -215,6 +233,7 @@ export async function setDefaultRelease(appId: string, platform: string, release
     .update({ is_default: true, updated_at: now })
     .eq('id', releaseId);
   if (error) throw new Error(error.message);
+  await logCatalog('release marcado por defecto', { appId, platform, releaseId });
   revalidateCatalog();
 }
 

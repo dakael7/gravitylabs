@@ -40,6 +40,9 @@ export async function uploadToDescargasBucket(
     platform?: string;
     signal?: AbortSignal;
     onProgress?: (pct: number) => void;
+    // Se dispara cuando el cliente de Blob reintenta el PUT
+    // (el progreso cae bruscamente = nuevo intento).
+    onAttempt?: (attempt: number) => void;
   },
 ): Promise<UploadResult> {
   if (file.size === 0) throw new Error('Archivo vacío');
@@ -51,11 +54,12 @@ export async function uploadToDescargasBucket(
       ? `icons/${opts.appId}-${Date.now()}-${safeName}`
       : `releases/${opts.appId}/${opts.platform ?? 'web'}/${Date.now()}-${safeName}`;
 
-  // El cliente de Vercel Blob reporta progreso también en la petición
-  // del token de subida (body pequeño → salta a 100% y vuelve a 0).
-  // Calculamos el % contra el tamaño real del archivo y lo hacemos
-  // monótono para que la barra nunca retroceda.
-  let lastPct = 0;
+  // El cliente de Vercel Blob reintenta el PUT hasta 10 veces con
+  // backoff si falla de forma recuperable; cada intento reinicia el
+  // progreso. Detectamos la caída para reportar el reintento y
+  // dejamos que el % baje (es la verdad: se está resubiendo).
+  let lastPct = -1;
+  let attempt = 0;
   const blob = await upload(`descargas/${path}`, file, {
     access: 'public',
     handleUploadUrl: '/api/blob-upload',
@@ -64,8 +68,12 @@ export async function uploadToDescargasBucket(
     onUploadProgress: (p) => {
       if (file.size <= 0) return;
       const pct = Math.min(100, Math.round((p.loaded / file.size) * 100));
-      if (pct > lastPct) lastPct = pct;
-      opts.onProgress?.(lastPct);
+      if (lastPct >= 0 && pct + 10 < lastPct) {
+        attempt += 1;
+        opts.onAttempt?.(attempt);
+      }
+      lastPct = pct;
+      opts.onProgress?.(pct);
     },
   });
 

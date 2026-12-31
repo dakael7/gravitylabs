@@ -1,5 +1,6 @@
 import { handleUpload } from '@vercel/blob/client';
 import { requireOperator } from '@/app/admin/actions';
+import { logDebug } from '@/app/admin/lib/debugLog';
 
 // Endpoint de tokens para uploads directos a Vercel Blob.
 // Solo operadores autenticados del panel pueden subir archivos;
@@ -8,6 +9,7 @@ export async function POST(request: Request) {
   try {
     await requireOperator();
   } catch {
+    await logDebug('blob-upload', 'warn', 'Token de subida rechazado: operador no autorizado');
     return Response.json({ error: 'No autorizado' }, { status: 401 });
   }
 
@@ -36,11 +38,15 @@ export async function POST(request: Request) {
         };
       },
     });
+    await logDebug('blob-upload', 'info', 'Token de subida generado', {
+      pathname: body?.payload?.pathname,
+    });
     return Response.json(result);
   } catch (err) {
-    return Response.json(
-      { error: err instanceof Error ? err.message : 'Error generando token' },
-      { status: 400 },
-    );
+    const message = err instanceof Error ? err.message : 'Error generando token';
+    await logDebug('blob-upload', 'error', `Fallo generando token: ${message}`, {
+      pathname: body?.payload?.pathname,
+    });
+    return Response.json({ error: message }, { status: 400 });
   }
 }
