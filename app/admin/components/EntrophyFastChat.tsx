@@ -14,9 +14,13 @@ import { AsistenteChat } from '@/app/admin/asistente/AsistenteChat';
 // Listeners de pointermove/pointerup viven en `window` durante el gesto
 // para que el puntero no se "suelte" al salir de la ventana.
 
-const MIN_W = 320;
-const MIN_H = 380;
-const MAX_INSET = 24; // tamaño máximo: viewport - 24
+// Límites estrictos de la ventana: nunca se puede comprimir por debajo
+// de estos valores (el input y las sugerencias necesitan ese espacio).
+const MIN_WIDTH = 360;
+const MIN_HEIGHT = 480;
+// Tamaño máximo: viewport - 16px en cada eje.
+const maxWidth = () => window.innerWidth - 16;
+const maxHeight = () => window.innerHeight - 16;
 const PEEK = 48; // px mínimos de la ventana visibles al arrastrar
 const LS_KEY = 'entrophy-fastchat-geo-v1';
 
@@ -110,8 +114,8 @@ export function EntrophyFastChat() {
   const clampGeo = (g: Geo): Geo => ({
     x: clamp(g.x, PEEK - g.width, window.innerWidth - PEEK),
     y: clamp(g.y, 0, window.innerHeight - PEEK),
-    width: clamp(g.width, MIN_W, window.innerWidth - MAX_INSET),
-    height: clamp(g.height, MIN_H, window.innerHeight - MAX_INSET),
+    width: clamp(g.width, MIN_WIDTH, maxWidth()),
+    height: clamp(g.height, MIN_HEIGHT, maxHeight()),
   });
 
   const commitGeo = (next: Geo) => {
@@ -157,6 +161,14 @@ export function EntrophyFastChat() {
   const beginGesture = (e: React.PointerEvent, gesture: Gesture, cursor: string) => {
     if (e.button !== 0 || maximizedRef.current) return;
     e.preventDefault();
+    // Pointer capture sobre el elemento que inició el gesto: los eventos
+    // siguen llegando aunque el puntero salga rápido de la hitbox.
+    // Los listeners de window igualmente reciben los eventos burbujeados.
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // Navegadores sin soporte: los listeners de window cubren el gesto.
+    }
     const orig = geoRef.current ?? defaultGeo();
     commitGeo(orig);
     // El gesto parte de la geometría ya normalizada (clampGeo).
@@ -175,21 +187,27 @@ export function EntrophyFastChat() {
         return;
       }
 
-      // Resize: bordes opuestos quedan anclados. Al tirar de un borde
-      // izquierdo/superior, x/y se ajustan para que el contrario no se mueva.
-      let width = o.width;
-      let height = o.height;
-      if (gesture.dir.e) width = o.width + dx;
-      if (gesture.dir.w) width = o.width - dx;
-      if (gesture.dir.s) height = o.height + dy;
-      if (gesture.dir.n) height = o.height - dy;
-      width = clamp(width, MIN_W, window.innerWidth - MAX_INSET);
-      height = clamp(height, MIN_H, window.innerHeight - MAX_INSET);
+      // Resize: cada eje se calcula en un solo paso con clamp sobre el
+      // tamaño inicial (startW/startH = gesture.orig) y el delta del
+      // puntero. Para los lados izquierdos/superiores primero se acota
+      // nextW/nextH y luego se deriva x/y, de modo que el borde opuesto
+      // permanece anclado y nunca se rompe el resize.
+      const startW = o.width;
+      const startH = o.height;
+      const maxW = maxWidth();
+      const maxH = maxHeight();
 
-      let x = o.x;
-      let y = o.y;
-      if (gesture.dir.w) x = o.x + o.width - width;
-      if (gesture.dir.n) y = o.y + o.height - height;
+      let nextW = startW;
+      let nextH = startH;
+      if (gesture.dir.e) nextW = clamp(startW + dx, MIN_WIDTH, maxW);
+      if (gesture.dir.w) nextW = clamp(startW - dx, MIN_WIDTH, maxW);
+      if (gesture.dir.s) nextH = clamp(startH + dy, MIN_HEIGHT, maxH);
+      if (gesture.dir.n) nextH = clamp(startH - dy, MIN_HEIGHT, maxH);
+
+      const width = gesture.dir.e || gesture.dir.w ? nextW : startW;
+      const height = gesture.dir.s || gesture.dir.n ? nextH : startH;
+      const x = gesture.dir.w ? o.x + (startW - nextW) : o.x;
+      const y = gesture.dir.n ? o.y + (startH - nextH) : o.y;
       commitGeo({ x, y, width, height });
     };
 
@@ -289,20 +307,44 @@ export function EntrophyFastChat() {
           }`}
         style={
           geo
-            ? { left: geo.x, top: geo.y, width: geo.width, height: geo.height }
-            : { left: -9999, top: -9999, width: 380, height: 520, visibility: 'hidden' }
+            ? {
+                left: geo.x,
+                top: geo.y,
+                width: geo.width,
+                height: geo.height,
+                // Red de seguridad: el contenedor nunca baja de los mínimos.
+                minWidth: MIN_WIDTH,
+                minHeight: MIN_HEIGHT,
+              }
+            : {
+                left: -9999,
+                top: -9999,
+                width: 380,
+                height: 520,
+                minWidth: MIN_WIDTH,
+                minHeight: MIN_HEIGHT,
+                visibility: 'hidden',
+              }
         }
       >
-        {/* Pill de arrastre: única zona que inicia el drag de la ventana */}
+        {/* Hitbox de arrastre: zona amplia (w-36 h-8) encima de la
+            cabecera con la píldora visual pequeña centrada. Es la única
+            zona que inicia el drag; el header completo queda libre para
+            sus controles. z-30 queda por debajo de los handles (z-50). */}
         <div
           onPointerDown={startMove}
-          role="separator"
           aria-label="Arrastrar ventana"
           title="Arrastrar"
-          className={`mx-auto mt-1.5 h-1.5 w-10 shrink-0 cursor-grab touch-none rounded-full bg-white/15 transition-colors hover:bg-white/30 ${
-            gesturing ? 'cursor-grabbing bg-white/30' : ''
+          className={`group absolute left-1/2 top-0 z-30 flex h-8 w-36 -translate-x-1/2 cursor-grab touch-none select-none items-start justify-center ${
+            gesturing ? 'cursor-grabbing' : ''
           }`}
-        />
+        >
+          <div
+            className={`mt-1 h-1.5 w-10 rounded-full bg-white/15 transition-colors group-hover:bg-white/30 ${
+              gesturing ? 'bg-white/30' : ''
+            }`}
+          />
+        </div>
 
         <div className="min-h-0 flex-1">
           <AsistenteChat
@@ -335,8 +377,15 @@ export function EntrophyFastChat() {
         {/* Zonas de redimensionado: 4 bordes (6px) + 4 esquinas (14px) */}
         {!maximized && (
           <>
+            {/* Borde superior dividido en dos segmentos: el hueco
+                central (calc 50% ± 4.5rem) coincide con la hitbox de
+                arrastre (w-36) para que el drag siempre gane ahí. */}
             <div
-              className={`${edge} left-2 right-2 top-0 h-1.5 cursor-ns-resize touch-none`}
+              className={`${edge} left-0 top-0 h-1.5 w-[calc(50%_-_4.5rem)] cursor-ns-resize touch-none`}
+              onPointerDown={(e) => startResize(e, { n: true, s: false, e: false, w: false }, 'ns-resize')}
+            />
+            <div
+              className={`${edge} right-0 top-0 h-1.5 w-[calc(50%_-_4.5rem)] cursor-ns-resize touch-none`}
               onPointerDown={(e) => startResize(e, { n: true, s: false, e: false, w: false }, 'ns-resize')}
             />
             <div
