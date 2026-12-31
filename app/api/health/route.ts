@@ -4,6 +4,7 @@ import { getSupabaseEnv, getSupabaseServiceKey } from '@/app/lib/supabase/env';
 import { requireOperator } from '@/app/admin/actions';
 import { runHealthChecks, type HealthResult } from '@/app/admin/lib/healthChecks';
 import { notify } from '@/app/admin/lib/notifications';
+import { logDebug } from '@/app/admin/lib/debugLog';
 
 // GET /api/health — chequeos de salud programados.
 // Acceso: header `Authorization: Bearer $CRON_SECRET` (Vercel Cron)
@@ -38,7 +39,7 @@ export async function GET(req: Request) {
 
   const results = await runHealthChecks(supabase, { authenticated });
 
-  // Notificar fallos reales (los skipped no cuentan).
+  // Fallos reales (los skipped no cuentan): notificación + log.
   const failures = results.filter((r) => !r.ok && !r.skipped);
   for (const f of failures) {
     await notify({
@@ -47,6 +48,17 @@ export async function GET(req: Request) {
       body: f.detail ?? 'Sin detalle',
       link: '/admin/debug',
       dedupeKey: `health:${f.id}`,
+    });
+    await logDebug('health', 'error', `Self-check falló: ${f.label} — ${f.detail ?? ''}`, {
+      check: f.id,
+      ms: f.ms,
+      cron: isCron,
+    });
+  }
+  if (!failures.length) {
+    await logDebug('health', 'info', 'Self-check completado sin fallos', {
+      checks: results.length,
+      cron: isCron,
     });
   }
 

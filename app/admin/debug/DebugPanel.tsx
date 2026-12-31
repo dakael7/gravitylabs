@@ -1,9 +1,10 @@
 'use client';
 
-import { useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useState, useTransition } from 'react';
 import {
   Activity,
   Check,
+  Clock,
   Database,
   FileUp,
   Play,
@@ -35,6 +36,60 @@ type CheckState =
   | { status: 'idle' }
   | { status: 'running' }
   | { status: 'done'; result: CheckResult };
+
+// Cron diario de Vercel: /api/health a las 09:00 UTC (vercel.json).
+const CRON_UTC_HOUR = 9;
+
+function nextCronRun(now: number) {
+  const d = new Date(now);
+  const t = new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), CRON_UTC_HOUR, 0, 0),
+  );
+  if (t.getTime() <= now) t.setUTCDate(t.getUTCDate() + 1);
+  return t;
+}
+
+function NextRunCountdown() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const next = nextCronRun(now);
+  const diff = Math.max(0, next.getTime() - now);
+  const h = Math.floor(diff / 3600_000);
+  const m = Math.floor((diff % 3600_000) / 60_000);
+  const s = Math.floor((diff % 60_000) / 1000);
+
+  return (
+    <div className="glass-card flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-4">
+      <span className="flex items-center gap-2 text-indigo-300">
+        <Clock size={16} />
+        <span className="text-sm font-semibold text-bone">Próxima ejecución automática</span>
+      </span>
+      <p className="font-mono text-sm text-muted">
+        {next.toLocaleString('es-VE', {
+          timeZone: 'UTC',
+          day: '2-digit',
+          month: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        })}{' '}
+        UTC
+      </p>
+      <p className="font-mono text-lg font-bold tabular-nums text-bone">
+        {String(h).padStart(2, '0')}:{String(m).padStart(2, '0')}:{String(s).padStart(2, '0')}
+      </p>
+      <p className="w-full text-[11px] text-muted sm:w-auto sm:flex-1">
+        Cron diario de Vercel sobre <code className="font-mono">/api/health</code>. Los fallos se
+        registran en el log (fuente <code className="font-mono">health</code>) y generan una
+        notificación. Además, el panel hace ping cada ~55 min mientras está abierto.
+      </p>
+    </div>
+  );
+}
 
 const LEVEL_STYLES: Record<string, string> = {
   debug: 'text-zinc-400',
@@ -94,6 +149,8 @@ export function DebugPanel({
 
   return (
     <div className="space-y-8">
+      <NextRunCountdown />
+
       {/* Módulos de prueba */}
       <section>
         <div className="mb-3 flex items-center justify-between">
