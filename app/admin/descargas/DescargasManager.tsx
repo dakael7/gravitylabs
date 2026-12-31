@@ -22,7 +22,7 @@ import {
   upsertRelease,
   upsertSuite,
 } from './actions';
-import { uploadToDescargasBucket } from './uploadClient';
+import { startUploadJob, useUploadJobs } from '../lib/uploadJobs';
 import {
   DOWNLOAD_PLATFORMS,
   type AppStatus,
@@ -439,16 +439,24 @@ function AppEditorModal({
     setUploadError(null);
     setUploadDone(false);
     try {
-      const res = await uploadToDescargasBucket(file, {
+      const res = await startUploadJob({
+        file,
         scope: 'icon',
         appId,
+        detail: `${app?.name ?? 'Nueva app'} · ícono`,
         onProgress: setUploadPct,
       });
       const input = document.querySelector<HTMLInputElement>('#app-icon-url');
       if (input) input.value = res.url;
       setUploadDone(true);
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Error al subir');
+      setUploadError(
+        err instanceof DOMException && err.name === 'AbortError'
+          ? 'Subida cancelada'
+          : err instanceof Error
+            ? err.message
+            : 'Error al subir',
+      );
     } finally {
       setUploading(false);
     }
@@ -917,11 +925,26 @@ function ReleaseForm({
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploadDone, setUploadDone] = useState(false);
-  const [fileUrl, setFileUrl] = useState(release?.file_url ?? '');
-  const [sizeLabel, setSizeLabel] = useState(release?.size_label ?? '');
-  const [sizeBytes, setSizeBytes] = useState<number | null>(release?.size_bytes ?? null);
-  const [checksum, setChecksum] = useState(release?.checksum ?? '');
+  const jobs = useUploadJobs();
+  // Si una subida de esta app+plataforma terminó en segundo plano
+  // (ej. el usuario navegó fuera y volvió), usar su resultado.
+  const bgDone = [...jobs]
+    .reverse()
+    .find(
+      (j) =>
+        j.status === 'done' &&
+        j.scope === 'release' &&
+        j.appId === appId &&
+        j.platform === platform &&
+        j.result,
+    )?.result;
+  const [fileUrl, setFileUrl] = useState(() => bgDone?.url ?? release?.file_url ?? '');
+  const [sizeLabel, setSizeLabel] = useState(() => bgDone?.sizeLabel ?? release?.size_label ?? '');
+  const [sizeBytes, setSizeBytes] = useState<number | null>(
+    () => bgDone?.sizeBytes ?? release?.size_bytes ?? null,
+  );
+  const [checksum, setChecksum] = useState(() => bgDone?.sha256 ?? release?.checksum ?? '');
+  const [uploadDone, setUploadDone] = useState(() => Boolean(bgDone));
   const [external, setExternal] = useState(release?.external ?? false);
 
   async function handleFile(file: File | undefined) {
@@ -931,10 +954,12 @@ function ReleaseForm({
     setUploadError(null);
     setUploadDone(false);
     try {
-      const res = await uploadToDescargasBucket(file, {
+      const res = await startUploadJob({
+        file,
         scope: 'release',
         appId,
         platform,
+        detail: DOWNLOAD_PLATFORMS.find((p) => p.id === platform)?.label ?? platform,
         onProgress: setUploadPct,
       });
       setFileUrl(res.url);
@@ -944,7 +969,13 @@ function ReleaseForm({
       setExternal(false);
       setUploadDone(true);
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Error al subir el archivo');
+      setUploadError(
+        err instanceof DOMException && err.name === 'AbortError'
+          ? 'Subida cancelada'
+          : err instanceof Error
+            ? err.message
+            : 'Error al subir el archivo',
+      );
     } finally {
       setUploading(false);
     }

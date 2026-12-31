@@ -6,6 +6,8 @@ import { upload } from '@vercel/blob/client';
 // /api/blob-upload solo para operadores autenticados.
 // ============================================================
 
+export type UploadScope = 'release' | 'icon';
+
 export interface UploadResult {
   path: string;
   url: string;
@@ -14,11 +16,13 @@ export interface UploadResult {
   sha256: string;
 }
 
-function fmtBytes(bytes: number): string {
+export function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${bytes} B`;
 }
+
+const fmtBytes = formatBytes;
 
 async function sha256Hex(file: File): Promise<string> {
   const buf = await file.arrayBuffer();
@@ -31,9 +35,10 @@ async function sha256Hex(file: File): Promise<string> {
 export async function uploadToDescargasBucket(
   file: File,
   opts: {
-    scope: 'release' | 'icon';
+    scope: UploadScope;
     appId: string;
     platform?: string;
+    signal?: AbortSignal;
     onProgress?: (pct: number) => void;
   },
 ): Promise<UploadResult> {
@@ -46,18 +51,21 @@ export async function uploadToDescargasBucket(
       ? `icons/${opts.appId}-${Date.now()}-${safeName}`
       : `releases/${opts.appId}/${opts.platform ?? 'web'}/${Date.now()}-${safeName}`;
 
+  // El cliente de Vercel Blob reporta progreso también en la petición
+  // del token de subida (body pequeño → salta a 100% y vuelve a 0).
+  // Calculamos el % contra el tamaño real del archivo y lo hacemos
+  // monótono para que la barra nunca retroceda.
+  let lastPct = 0;
   const blob = await upload(`descargas/${path}`, file, {
     access: 'public',
     handleUploadUrl: '/api/blob-upload',
     contentType: file.type || undefined,
+    abortSignal: opts.signal,
     onUploadProgress: (p) => {
-      const pct =
-        typeof p.percentage === 'number'
-          ? p.percentage
-          : p.total > 0
-            ? Math.round((p.loaded / p.total) * 100)
-            : 0;
-      opts.onProgress?.(Math.min(100, Math.max(0, Math.round(pct))));
+      if (file.size <= 0) return;
+      const pct = Math.min(100, Math.round((p.loaded / file.size) * 100));
+      if (pct > lastPct) lastPct = pct;
+      opts.onProgress?.(lastPct);
     },
   });
 

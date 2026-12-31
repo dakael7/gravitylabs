@@ -23,6 +23,7 @@ import { ThemeToggle } from './components/ThemeToggle';
 import { MainArea } from './components/MainArea';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { EntrophyFastChat } from './components/EntrophyFastChat';
+import { UploadJobsBar } from './components/UploadJobsBar';
 import { ROLE_LABELS } from './lib';
 
 
@@ -116,6 +117,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
       <MainArea>{children}</MainArea>
       <EntrophyFastChat />
+      <UploadJobsBar />
     </div>
   );
 }
