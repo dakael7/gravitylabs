@@ -1064,12 +1064,14 @@ function ReleaseForm({
             Enlace externo (tienda/web)
           </label>
         </div>
-        <input
-          value={fileUrl}
-          onChange={(e) => setFileUrl(e.target.value)}
-          placeholder="https://… o pega la URL del archivo"
-          className={`${inputCls} mt-2 font-mono !text-xs`}
-        />
+        {external && (
+          <input
+            value={fileUrl}
+            onChange={(e) => setFileUrl(e.target.value)}
+            placeholder="https://… pega la URL del enlace externo"
+            className={`${inputCls} mt-2 font-mono !text-xs`}
+          />
+        )}
         <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
           <div>
             <span className="text-[10px] uppercase tracking-wider text-muted">Tamaño</span>
