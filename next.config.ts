@@ -8,6 +8,9 @@ const nextConfig: NextConfig = {
   // generándose estática igual que antes.
   cacheComponents: false,
   partialPrefetching: false,
+  experimental: {
+    agentUpgrade: "security",
+  },
   // pdfkit usa dependencias Node (fontkit, streams) que no deben
   // ser bundleadas por Turbopack en los route handlers.
   serverExternalPackages: ['pdfkit'],
