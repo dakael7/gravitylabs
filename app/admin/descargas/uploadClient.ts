@@ -1,3 +1,5 @@
+import { logClient } from '../lib/clientLog';
+
 // ============================================================
 // UPLOAD DIRECTO A VERCEL BLOB (cliente)
 // Sube desde el navegador con progreso real. El token lo genera
@@ -93,11 +95,13 @@ function putBlobWithXhr(args: {
   const { url, file, headers, signal, onProgress } = args;
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    let lastLoaded = 0;
     xhr.open('PUT', url);
     for (const [key, value] of Object.entries(headers)) {
       xhr.setRequestHeader(key, value);
     }
     xhr.upload.onprogress = (e) => {
+      lastLoaded = e.loaded;
       if (e.lengthComputable && file.size > 0) {
         onProgress?.(Math.min(100, Math.round((e.loaded / file.size) * 100)));
       }
@@ -119,7 +123,12 @@ function putBlobWithXhr(args: {
         `HTTP ${xhr.status}`;
       reject(new Error(`Blob HTTP ${xhr.status}: ${detail}`));
     };
-    xhr.onerror = () => reject(new Error('Error de red subiendo a Blob'));
+    xhr.onerror = () =>
+      reject(
+        new Error(
+          `Error de red subiendo a Blob (enviados ${lastLoaded}/${file.size} bytes)`,
+        ),
+      );
     xhr.ontimeout = () => reject(new Error('Tiempo de espera agotado subiendo a Blob'));
     xhr.onabort = () => reject(new DOMException('The user aborted the request.', 'AbortError'));
     if (signal) {
@@ -189,9 +198,14 @@ export async function uploadToDescargasBucket(
       };
     } catch (err) {
       lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      logClient('cliente:uploads', 'warn', `Intento ${attempt} falló: ${file.name} — ${msg.slice(0, 200)}`, {
+        path: blobPathname,
+        attempt,
+        error: msg.slice(0, 500),
+      });
       if (isAbort(err) || opts.signal?.aborted || attempt === MAX_ATTEMPTS) break;
       // Solo reintentar errores de red/5xx; un 4xx no va a mejorar.
-      const msg = err instanceof Error ? err.message : String(err);
       const isHttp4xx = /Blob HTTP 4\d\d/.test(msg);
       if (isHttp4xx) break;
       // onAttempt recibe el número de reintento (1 = primer reintento);
