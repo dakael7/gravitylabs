@@ -177,21 +177,39 @@ export function EntrophyFastChat() {
     document.body.style.cursor = cursor;
     setGesturing(true);
 
+    // rAF-throttle: los pointermove pueden disparar más rápido que el
+    // frame; se acumula el último rectángulo y se aplica una vez por
+    // frame para mantener 60fps sin saturar React.
+    let rafId = 0;
+    let pending: Geo | null = null;
+    const scheduleCommit = (next: Geo) => {
+      pending = next;
+      if (rafId !== 0) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (pending) {
+          commitGeo(pending);
+          pending = null;
+        }
+      });
+    };
+
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - gesture.startX;
       const dy = ev.clientY - gesture.startY;
       const o = gesture.orig;
 
       if (gesture.kind === 'move') {
-        commitGeo({ x: o.x + dx, y: o.y + dy, width: o.width, height: o.height });
+        scheduleCommit({ x: o.x + dx, y: o.y + dy, width: o.width, height: o.height });
         return;
       }
 
       // Resize: cada eje se calcula en un solo paso con clamp sobre el
       // tamaño inicial (startW/startH = gesture.orig) y el delta del
       // puntero. Para los lados izquierdos/superiores primero se acota
-      // nextW/nextH y luego se deriva x/y, de modo que el borde opuesto
-      // permanece anclado y nunca se rompe el resize.
+      // nextW/nextH y luego se deriva x/y desde el rect inicial, de modo
+      // que el borde opuesto queda anclado sin vibrar al tocar los
+      // límites (el clamp actúa antes de derivar la posición).
       const startW = o.width;
       const startH = o.height;
       const maxW = maxWidth();
@@ -208,13 +226,22 @@ export function EntrophyFastChat() {
       const height = gesture.dir.s || gesture.dir.n ? nextH : startH;
       const x = gesture.dir.w ? o.x + (startW - nextW) : o.x;
       const y = gesture.dir.n ? o.y + (startH - nextH) : o.y;
-      commitGeo({ x, y, width, height });
+      scheduleCommit({ x, y, width, height });
     };
 
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      // Aplica el último rectángulo pendiente antes de cerrar el gesto.
+      if (pending) {
+        commitGeo(pending);
+        pending = null;
+      }
       document.body.style.userSelect = '';
       document.body.style.cursor = '';
       setGesturing(false);
@@ -282,7 +309,12 @@ export function EntrophyFastChat() {
   // En la página dedicada de la IA no mostramos la burbuja flotante
   if (pathname === '/admin/asistente') return null;
 
-  const edge = 'absolute z-50 bg-transparent';
+  // Zonas de agarre perimetrales: bordes de 8px (z-40) y esquinas de
+  // 18px (z-50) — las esquinas tienen mayor z para priorizar las
+  // diagonales en las zonas de solape. Todas inset 18px respecto a las
+  // esquinas para no invadir la hitbox ni el contenido del chat.
+  const edge = 'absolute z-40 bg-transparent';
+  const corner = 'absolute z-50 bg-transparent';
 
   return (
     <>
@@ -374,46 +406,50 @@ export function EntrophyFastChat() {
           />
         </div>
 
-        {/* Zonas de redimensionado: 4 bordes (6px) + 4 esquinas (14px) */}
+        {/* Zonas de redimensionado: 4 bordes (8px) + 4 esquinas (18px).
+            Bordes inset 18px para no solapar las esquinas; el borde
+            superior además deja un hueco central (±4.5rem) que coincide
+            con la hitbox de arrastre (w-36). */}
         {!maximized && (
           <>
-            {/* Borde superior dividido en dos segmentos: el hueco
-                central (calc 50% ± 4.5rem) coincide con la hitbox de
-                arrastre (w-36) para que el drag siempre gane ahí. */}
+            {/* Borde superior (dos segmentos con hueco central) */}
             <div
-              className={`${edge} left-0 top-0 h-1.5 w-[calc(50%_-_4.5rem)] cursor-ns-resize touch-none`}
+              className={`${edge} left-[18px] top-0 h-2 w-[calc(50%_-_4.5rem_-_18px)] cursor-ns-resize touch-none`}
               onPointerDown={(e) => startResize(e, { n: true, s: false, e: false, w: false }, 'ns-resize')}
             />
             <div
-              className={`${edge} right-0 top-0 h-1.5 w-[calc(50%_-_4.5rem)] cursor-ns-resize touch-none`}
+              className={`${edge} right-[18px] top-0 h-2 w-[calc(50%_-_4.5rem_-_18px)] cursor-ns-resize touch-none`}
               onPointerDown={(e) => startResize(e, { n: true, s: false, e: false, w: false }, 'ns-resize')}
             />
+            {/* Borde inferior */}
             <div
-              className={`${edge} bottom-0 left-2 right-2 h-1.5 cursor-ns-resize touch-none`}
+              className={`${edge} bottom-0 left-[18px] right-[18px] h-2 cursor-ns-resize touch-none`}
               onPointerDown={(e) => startResize(e, { n: false, s: true, e: false, w: false }, 'ns-resize')}
             />
+            {/* Bordes laterales */}
             <div
-              className={`${edge} bottom-2 left-0 top-2 w-1.5 cursor-ew-resize touch-none`}
+              className={`${edge} bottom-[18px] left-0 top-[18px] w-2 cursor-ew-resize touch-none`}
               onPointerDown={(e) => startResize(e, { n: false, s: false, e: false, w: true }, 'ew-resize')}
             />
             <div
-              className={`${edge} bottom-2 right-0 top-2 w-1.5 cursor-ew-resize touch-none`}
+              className={`${edge} bottom-[18px] right-0 top-[18px] w-2 cursor-ew-resize touch-none`}
               onPointerDown={(e) => startResize(e, { n: false, s: false, e: true, w: false }, 'ew-resize')}
             />
+            {/* Esquinas 18x18 con z-50 (prioridad sobre los bordes) */}
             <div
-              className={`${edge} left-0 top-0 h-3.5 w-3.5 cursor-nwse-resize touch-none`}
+              className={`${corner} left-0 top-0 h-[18px] w-[18px] cursor-nwse-resize touch-none`}
               onPointerDown={(e) => startResize(e, { n: true, s: false, e: false, w: true }, 'nwse-resize')}
             />
             <div
-              className={`${edge} right-0 top-0 h-3.5 w-3.5 cursor-nesw-resize touch-none`}
+              className={`${corner} right-0 top-0 h-[18px] w-[18px] cursor-nesw-resize touch-none`}
               onPointerDown={(e) => startResize(e, { n: true, s: false, e: true, w: false }, 'nesw-resize')}
             />
             <div
-              className={`${edge} bottom-0 left-0 h-3.5 w-3.5 cursor-nesw-resize touch-none`}
+              className={`${corner} bottom-0 left-0 h-[18px] w-[18px] cursor-nesw-resize touch-none`}
               onPointerDown={(e) => startResize(e, { n: false, s: true, e: false, w: true }, 'nesw-resize')}
             />
             <div
-              className={`${edge} bottom-0 right-0 h-3.5 w-3.5 cursor-nwse-resize touch-none`}
+              className={`${corner} bottom-0 right-0 h-[18px] w-[18px] cursor-nwse-resize touch-none`}
               onPointerDown={(e) => startResize(e, { n: false, s: true, e: true, w: false }, 'nwse-resize')}
             />
           </>
