@@ -25,6 +25,8 @@ import { MainArea } from './components/MainArea';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { EntrophyFastChat } from './components/EntrophyFastChat';
 import { UploadJobsBar } from './components/UploadJobsBar';
+import { NotificationBell } from './components/NotificationBell';
+import { HealthPing } from './components/HealthPing';
 import { ROLE_LABELS } from './lib';
 
 
@@ -120,6 +122,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       <MainArea>{children}</MainArea>
       <EntrophyFastChat />
       <UploadJobsBar />
+      <NotificationBell />
+      <HealthPing />
     </div>
   );
 }
