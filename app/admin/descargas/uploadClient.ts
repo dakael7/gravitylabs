@@ -176,6 +176,7 @@ export async function uploadToDescargasBucket(
     'x-api-blob-request-id': `${storeId}:${Date.now()}:${Math.random().toString(16).slice(2)}`,
     'x-content-length': String(file.size),
     'x-content-type': file.type || 'application/octet-stream',
+    'x-vercel-blob-access': 'public',
   };
 
   let lastError: unknown;
