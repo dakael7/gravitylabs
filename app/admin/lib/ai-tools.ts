@@ -19,6 +19,7 @@ import {
   type QuoteInput,
 } from '../actions';
 import type { Operator } from '../lib';
+import { runDebugCheck } from '../debug/actions';
 
 // ---------------------------------------------------------------
 // Herramientas de Entrophy (asistente IA del panel)
@@ -860,6 +861,31 @@ const READ_TOOLS: Record<string, (args: Record<string, unknown>, ctx: ToolContex
         : {}),
     };
   },
+
+  // ---- Debug (solo admin) ----
+  async logs_debug(args, ctx) {
+    requireAdminAi(ctx);
+    let query = ctx.supabase
+      .from('debug_logs')
+      .select('created_at, source, level, message, meta')
+      .order('created_at', { ascending: false })
+      .limit(lim(Number(args.limite) || 30));
+    if (args.fuente) query = query.eq('source', String(args.fuente));
+    if (args.nivel) query = query.eq('level', String(args.nivel));
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    let rows = data ?? [];
+    if (args.buscar) {
+      const q = String(args.buscar).toLowerCase();
+      rows = rows.filter(
+        (r) =>
+          r.message.toLowerCase().includes(q) ||
+          r.source.toLowerCase().includes(q) ||
+          JSON.stringify(r.meta ?? {}).toLowerCase().includes(q),
+      );
+    }
+    return { eventos: rows };
+  },
 };
 
 // ---------------------------------------------------------------
@@ -1153,6 +1179,26 @@ const SAFE_ACTIONS: Record<string, (args: Record<string, unknown>, ctx: ToolCont
     const { error } = await ctx.supabase.from('download_releases').delete().eq('id', target.id);
     if (error) throw new Error(error.message);
     return { ok: true, eliminado: { app: app.name, plataforma: platform, version: target.version } };
+  },
+
+  // ---- Debug (solo admin) ----
+  async correr_test_debug(args, ctx) {
+    requireAdminAi(ctx);
+    const modulo = String(args.modulo ?? '').trim();
+    const validos = [
+      'supabase_ping',
+      'descargas_catalog',
+      'debug_logs_table',
+      'auth_session',
+      'vercel_blob',
+      'entrophy_models',
+      'entrophy_ping',
+    ];
+    if (!validos.includes(modulo)) {
+      throw new Error(`Módulo inválido. Opciones: ${validos.join(', ')}`);
+    }
+    const result = await runDebugCheck(modulo);
+    return { ok: result.ok, detalle: result.detail, ms: result.ms };
   },
 };
 
@@ -1650,6 +1696,24 @@ export const TOOL_DECLARATIONS = [
       visibilidad: str('draft, published o archived'),
     }, ['app', 'visibilidad']),
   },
+  // ---- Debug (solo administradores) ----
+  {
+    name: 'logs_debug',
+    description: 'SOLO ADMIN: consulta el registro de depuración del sistema (debug_logs): eventos de subidas, blob-upload, asistente, catálogo y errores. Filtra por fuente, nivel o texto.',
+    parameters: obj({
+      fuente: str('Filtrar por fuente: cliente:uploads, blob-upload, asistente, descargas, debug-log'),
+      nivel: str('Filtrar por nivel: debug, info, warn, error'),
+      buscar: str('Texto a buscar en mensaje/meta'),
+      limite: num('Máximo de eventos (default 30, máx 50)'),
+    }),
+  },
+  {
+    name: 'correr_test_debug',
+    description: 'SOLO ADMIN: ejecuta una prueba de integración del panel de debug y devuelve ok/fallo con detalle y milisegundos. Módulos: supabase_ping, descargas_catalog, debug_logs_table, auth_session, vercel_blob, entrophy_models, entrophy_ping.',
+    parameters: obj({
+      modulo: str('ID del módulo de prueba'),
+    }, ['modulo']),
+  },
   // ---- Acciones críticas (requieren confirmación TOTP) ----
   {
     name: 'emitir_licencia',
@@ -1744,6 +1808,8 @@ export const ADMIN_ONLY_TOOL_NAMES = new Set([
   'guardar_release_descarga',
   'eliminar_release_descarga',
   'cambiar_visibilidad_app_descarga',
+  'logs_debug',
+  'correr_test_debug',
 ]);
 
 export { READ_TOOLS, SAFE_ACTIONS };

@@ -1,4 +1,5 @@
 import { upload } from '@vercel/blob/client';
+import { logClient } from '../lib/clientLog';
 
 // ============================================================
 // UPLOAD DIRECTO A VERCEL BLOB (cliente)
@@ -23,6 +24,62 @@ export function formatBytes(bytes: number): string {
 }
 
 const fmtBytes = formatBytes;
+
+// ---------------------------------------------------------------
+// Instrumentación de red: el cliente de Blob reintenta en silencio.
+// Parcheamos window.fetch durante la subida para registrar el
+// status HTTP y el cuerpo del error de cada intento fallido.
+// ---------------------------------------------------------------
+
+let fetchPatchCount = 0;
+const originalFetch = typeof window !== 'undefined' ? window.fetch : null;
+
+function isBlobUrl(url: string) {
+  return /blob\.vercel-storage\.com|vercel\.com\/api\/blob|\/api\/blob-upload/.test(url);
+}
+
+function patchFetch() {
+  if (typeof window === 'undefined' || !originalFetch) return () => {};
+  fetchPatchCount += 1;
+  if (fetchPatchCount === 1) {
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      try {
+        const res = await originalFetch(input, init);
+        if (!res.ok && isBlobUrl(url)) {
+          res
+            .clone()
+            .text()
+            .then((body) => {
+              logClient(
+                'cliente:uploads',
+                'warn',
+                `Blob HTTP ${res.status} en ${new URL(url, location.href).pathname}`,
+                { status: res.status, body: body.slice(0, 500) },
+              );
+            })
+            .catch(() => {});
+        }
+        return res;
+      } catch (err) {
+        if (isBlobUrl(url)) {
+          logClient('cliente:uploads', 'error', `Error de red subiendo a Blob: ${url}`, {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        throw err;
+      }
+    };
+  }
+  return () => {
+    fetchPatchCount -= 1;
+    if (fetchPatchCount <= 0 && originalFetch) {
+      fetchPatchCount = 0;
+      window.fetch = originalFetch;
+    }
+  };
+}
 
 async function sha256Hex(file: File): Promise<string> {
   const buf = await file.arrayBuffer();
@@ -60,22 +117,28 @@ export async function uploadToDescargasBucket(
   // dejamos que el % baje (es la verdad: se está resubiendo).
   let lastPct = -1;
   let attempt = 0;
-  const blob = await upload(`descargas/${path}`, file, {
-    access: 'public',
-    handleUploadUrl: '/api/blob-upload',
-    contentType: file.type || undefined,
-    abortSignal: opts.signal,
-    onUploadProgress: (p) => {
-      if (file.size <= 0) return;
-      const pct = Math.min(100, Math.round((p.loaded / file.size) * 100));
-      if (lastPct >= 0 && pct + 10 < lastPct) {
-        attempt += 1;
-        opts.onAttempt?.(attempt);
-      }
-      lastPct = pct;
-      opts.onProgress?.(pct);
-    },
-  });
+  const unpatch = patchFetch();
+  let blob: Awaited<ReturnType<typeof upload>>;
+  try {
+    blob = await upload(`descargas/${path}`, file, {
+      access: 'public',
+      handleUploadUrl: '/api/blob-upload',
+      contentType: file.type || undefined,
+      abortSignal: opts.signal,
+      onUploadProgress: (p) => {
+        if (file.size <= 0) return;
+        const pct = Math.min(100, Math.round((p.loaded / file.size) * 100));
+        if (lastPct >= 0 && pct + 10 < lastPct) {
+          attempt += 1;
+          opts.onAttempt?.(attempt);
+        }
+        lastPct = pct;
+        opts.onProgress?.(pct);
+      },
+    });
+  } finally {
+    unpatch();
+  }
 
   return {
     path,
