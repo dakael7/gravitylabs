@@ -1,10 +1,14 @@
-import { upload } from '@vercel/blob/client';
-import { logClient } from '../lib/clientLog';
-
 // ============================================================
 // UPLOAD DIRECTO A VERCEL BLOB (cliente)
 // Sube desde el navegador con progreso real. El token lo genera
 // /api/blob-upload solo para operadores autenticados.
+//
+// NOTA: no usamos upload() de @vercel/blob/client porque envuelve
+// el body en un ReadableStream (fetch duplex / chunked, sin
+// Content-Length) y Vercel resetea la conexión con archivos
+// grandes. Aquí hacemos el PUT con XMLHttpRequest: Content-Length
+// real, progreso nativo y cancelación, igual que haría el SDK
+// cuando no hay soporte de streams.
 // ============================================================
 
 export type UploadScope = 'release' | 'icon';
@@ -25,60 +29,15 @@ export function formatBytes(bytes: number): string {
 
 const fmtBytes = formatBytes;
 
-// ---------------------------------------------------------------
-// Instrumentación de red: el cliente de Blob reintenta en silencio.
-// Parcheamos window.fetch durante la subida para registrar el
-// status HTTP y el cuerpo del error de cada intento fallido.
-// ---------------------------------------------------------------
+const BLOB_API_URL = 'https://vercel.com/api/blob';
+const BLOB_API_VERSION = '13';
+const MAX_ATTEMPTS = 3;
 
-let fetchPatchCount = 0;
-const originalFetch = typeof window !== 'undefined' ? window.fetch : null;
+// Los errores de subida se propagan a uploadJobs, que los registra
+// en debug_logs (fuente cliente:uploads) con el mensaje real.
 
-function isBlobUrl(url: string) {
-  return /blob\.vercel-storage\.com|vercel\.com\/api\/blob|\/api\/blob-upload/.test(url);
-}
-
-function patchFetch() {
-  if (typeof window === 'undefined' || !originalFetch) return () => {};
-  fetchPatchCount += 1;
-  if (fetchPatchCount === 1) {
-    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url =
-        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      try {
-        const res = await originalFetch(input, init);
-        if (!res.ok && isBlobUrl(url)) {
-          res
-            .clone()
-            .text()
-            .then((body) => {
-              logClient(
-                'cliente:uploads',
-                'warn',
-                `Blob HTTP ${res.status} en ${new URL(url, location.href).pathname}`,
-                { status: res.status, body: body.slice(0, 500) },
-              );
-            })
-            .catch(() => {});
-        }
-        return res;
-      } catch (err) {
-        if (isBlobUrl(url)) {
-          logClient('cliente:uploads', 'error', `Error de red subiendo a Blob: ${url}`, {
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-        throw err;
-      }
-    };
-  }
-  return () => {
-    fetchPatchCount -= 1;
-    if (fetchPatchCount <= 0 && originalFetch) {
-      fetchPatchCount = 0;
-      window.fetch = originalFetch;
-    }
-  };
+function isAbort(err: unknown) {
+  return err instanceof DOMException && err.name === 'AbortError';
 }
 
 async function sha256Hex(file: File): Promise<string> {
@@ -89,6 +48,91 @@ async function sha256Hex(file: File): Promise<string> {
     .join('');
 }
 
+// Paso 1: pedir el client token a nuestro endpoint (maneja auth).
+async function requestClientToken(
+  pathname: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const res = await fetch('/api/blob-upload', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      type: 'blob.generate-client-token',
+      payload: { pathname, clientPayload: null, multipart: false },
+    }),
+    signal,
+  });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      detail = (await res.text()).slice(0, 300);
+    } catch {}
+    throw new Error(`Token de subida rechazado (${res.status})${detail ? `: ${detail}` : ''}`);
+  }
+  const { clientToken } = (await res.json()) as { clientToken?: string };
+  if (!clientToken) throw new Error('Respuesta de token vacía');
+  return clientToken;
+}
+
+interface BlobPutResult {
+  url: string;
+  downloadUrl?: string;
+  pathname?: string;
+  contentType?: string;
+  contentDisposition?: string;
+}
+
+// Paso 2: PUT directo a la API de Blob con XHR (Content-Length real).
+function putBlobWithXhr(args: {
+  url: string;
+  file: File;
+  headers: Record<string, string>;
+  signal?: AbortSignal;
+  onProgress?: (pct: number) => void;
+}): Promise<BlobPutResult> {
+  const { url, file, headers, signal, onProgress } = args;
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url);
+    for (const [key, value] of Object.entries(headers)) {
+      xhr.setRequestHeader(key, value);
+    }
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && file.size > 0) {
+        onProgress?.(Math.min(100, Math.round((e.loaded / file.size) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      let data: (BlobPutResult & { error?: { message?: string }; message?: string }) | null =
+        null;
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {}
+      if (xhr.status >= 200 && xhr.status < 300 && data?.url) {
+        resolve(data);
+        return;
+      }
+      const detail =
+        data?.error?.message ??
+        data?.message ??
+        xhr.responseText.slice(0, 300) ??
+        `HTTP ${xhr.status}`;
+      reject(new Error(`Blob HTTP ${xhr.status}: ${detail}`));
+    };
+    xhr.onerror = () => reject(new Error('Error de red subiendo a Blob'));
+    xhr.ontimeout = () => reject(new Error('Tiempo de espera agotado subiendo a Blob'));
+    xhr.onabort = () => reject(new DOMException('The user aborted the request.', 'AbortError'));
+    if (signal) {
+      if (signal.aborted) {
+        xhr.abort();
+        return;
+      }
+      signal.addEventListener('abort', () => xhr.abort(), { once: true });
+    }
+    xhr.send(file);
+  });
+}
+
 export async function uploadToDescargasBucket(
   file: File,
   opts: {
@@ -97,8 +141,7 @@ export async function uploadToDescargasBucket(
     platform?: string;
     signal?: AbortSignal;
     onProgress?: (pct: number) => void;
-    // Se dispara cuando el cliente de Blob reintenta el PUT
-    // (el progreso cae bruscamente = nuevo intento).
+    // Se dispara cuando un intento falla y va a reintentarse.
     onAttempt?: (attempt: number) => void;
   },
 ): Promise<UploadResult> {
@@ -110,41 +153,54 @@ export async function uploadToDescargasBucket(
     opts.scope === 'icon'
       ? `icons/${opts.appId}-${Date.now()}-${safeName}`
       : `releases/${opts.appId}/${opts.platform ?? 'web'}/${Date.now()}-${safeName}`;
+  const blobPathname = `descargas/${path}`;
 
-  // El cliente de Vercel Blob reintenta el PUT hasta 10 veces con
-  // backoff si falla de forma recuperable; cada intento reinicia el
-  // progreso. Detectamos la caída para reportar el reintento y
-  // dejamos que el % baje (es la verdad: se está resubiendo).
-  let lastPct = -1;
-  let attempt = 0;
-  const unpatch = patchFetch();
-  let blob: Awaited<ReturnType<typeof upload>>;
-  try {
-    blob = await upload(`descargas/${path}`, file, {
-      access: 'public',
-      handleUploadUrl: '/api/blob-upload',
-      contentType: file.type || undefined,
-      abortSignal: opts.signal,
-      onUploadProgress: (p) => {
-        if (file.size <= 0) return;
-        const pct = Math.min(100, Math.round((p.loaded / file.size) * 100));
-        if (lastPct >= 0 && pct + 10 < lastPct) {
-          attempt += 1;
-          opts.onAttempt?.(attempt);
-        }
-        lastPct = pct;
-        opts.onProgress?.(pct);
-      },
-    });
-  } finally {
-    unpatch();
+  const clientToken = await requestClientToken(blobPathname, opts.signal);
+  // vercel_blob_client_<storeId>_<base64(firma.payload)>
+  const storeId = clientToken.split('_')[3] ?? '';
+  const apiUrl = `${BLOB_API_URL}/?${new URLSearchParams({ pathname: blobPathname }).toString()}`;
+
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${clientToken}`,
+    'x-vercel-blob-store-id': storeId,
+    'x-api-version': BLOB_API_VERSION,
+    'x-api-blob-request-id': `${storeId}:${Date.now()}:${Math.random().toString(16).slice(2)}`,
+    'x-content-length': String(file.size),
+    'x-content-type': file.type || 'application/octet-stream',
+  };
+
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    if (opts.signal?.aborted) break;
+    try {
+      const blob = await putBlobWithXhr({
+        url: apiUrl,
+        file,
+        headers: { ...headers, 'x-api-blob-request-attempt': String(attempt - 1) },
+        signal: opts.signal,
+        onProgress: opts.onProgress,
+      });
+      return {
+        path,
+        url: blob.url,
+        sizeBytes: file.size,
+        sizeLabel: fmtBytes(file.size),
+        sha256: await sha256Hex(file),
+      };
+    } catch (err) {
+      lastError = err;
+      if (isAbort(err) || opts.signal?.aborted || attempt === MAX_ATTEMPTS) break;
+      // Solo reintentar errores de red/5xx; un 4xx no va a mejorar.
+      const msg = err instanceof Error ? err.message : String(err);
+      const isHttp4xx = /Blob HTTP 4\d\d/.test(msg);
+      if (isHttp4xx) break;
+      // onAttempt recibe el número de reintento (1 = primer reintento);
+      // uploadJobs lo registra en debug_logs y actualiza la barra.
+      opts.onAttempt?.(attempt);
+      await new Promise((r) => setTimeout(r, attempt === 1 ? 2000 : 5000));
+    }
   }
 
-  return {
-    path,
-    url: blob.url,
-    sizeBytes: file.size,
-    sizeLabel: fmtBytes(file.size),
-    sha256: await sha256Hex(file),
-  };
+  if (isAbort(lastError)) throw new DOMException('The user aborted the request.', 'AbortError');
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
