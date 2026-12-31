@@ -12,16 +12,21 @@ import {
   Layers,
   Lightbulb,
   MessageSquarePlus,
+  Paperclip,
   PanelLeftClose,
   PanelLeftOpen,
   PenLine,
   Pencil,
+  Pin,
   Rocket,
+  Search,
   Send,
   Settings,
   ShieldCheck,
   Sparkles,
   Split,
+  Square,
+  Tag,
   Trash2,
   Wand2,
   X,
@@ -39,6 +44,7 @@ import {
   type EntrophyChatItem,
   type EntrophyPrefs,
 } from './actions';
+import { FollowUpChips, JumpToBottom, MessageActions, PreBlock } from './chat-ui';
 
 // Entrophy · Asistente IA del panel — chat con conversaciones persistentes.
 // Acento verde oliva (#a3b545 / #cfe08a sobre el tema oscuro).
@@ -134,6 +140,16 @@ export function AsistenteChat({
   const [models, setModels] = useState<ModelInfo[]>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastUserText = useRef<string | null>(null);
+  // UX del hilo: scroll pegado al fondo, abort de streaming, chips de
+  // contexto/adjuntos (stub), comandos "/" y aviso de límite de texto.
+  const stickBottom = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const [ctxChips, setCtxChips] = useState<string[]>([]);
+  const [attachChips, setAttachChips] = useState<{ name: string; size: number }[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [slashOpen, setSlashOpen] = useState(false);
+  const [showCtxPresets, setShowCtxPresets] = useState(false);
 
   const refreshChats = useCallback(() => {
     entrophyListChats().then((r) => {
@@ -195,8 +211,29 @@ export function AsistenteChat({
   }, [pending]);
 
   useEffect(() => {
+    // Auto-scroll solo si el usuario está pegado al fondo; si subió a
+    // leer, no lo arrastramos (el botón "Ir al final" aparece).
+    if (stickBottom.current) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages.length, actions.length, pending]);
+
+  const onMessagesScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+    stickBottom.current = nearBottom;
+    setShowJump(!nearBottom && el.scrollHeight > el.clientHeight + 80);
+  };
+
+  const jumpToBottom = () => {
+    stickBottom.current = true;
+    setShowJump(false);
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, actions.length]);
+  };
+
+  const stopGeneration = () => {
+    abortRef.current?.abort();
+  };
 
   // La bienvenida termina de desvanecer una vez que hay mensajes
   useEffect(() => {
@@ -265,12 +302,31 @@ export function AsistenteChat({
       setFreshAnim(true);
     }
     const startedAt = Date.now();
+    // Texto "visible" vs "enviado": los chips de contexto y los nombres
+    // de adjuntos viajan como sufijo estructurado solo en el payload,
+    // sin ensuciar la burbuja del usuario.
+    const ctxSuffix =
+      ctxChips.length > 0 ? `\n\n[Contexto activo: ${ctxChips.join(', ')}]` : '';
+    const attachSuffix =
+      attachChips.length > 0
+        ? `\n\n[Archivos adjuntos: ${attachChips.map((a) => a.name).join(', ')}]`
+        : '';
+    // En regeneración `msg` ya es el último texto enviado (con sufijos);
+    // no se vuelve a anexar contexto para no duplicarlo.
+    const wireMsg = regenerate ? msg : msg + ctxSuffix + attachSuffix;
     if (!regenerate) {
+      stickBottom.current = true;
+      setShowJump(false);
       setInput('');
+      setSlashOpen(false);
+      setAttachChips([]);
       if (taRef.current) taRef.current.style.height = 'auto';
-      lastUserText.current = msg;
+      lastUserText.current = wireMsg;
       setMessages((m) => [...m, { role: 'user' as const, text: msg }]);
     }
+
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
 
     startTransition(async () => {
       try {
@@ -279,7 +335,7 @@ export function AsistenteChat({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             chat_id: chatId ?? undefined,
-            text: msg,
+            text: wireMsg,
             ...(regenerate ? { regenerate: true } : {}),
             ...(modelChoice === 'orchestra'
               ? { mode: 'orchestra' }
@@ -290,6 +346,7 @@ export function AsistenteChat({
                   : {}),
             ...(orchestrated ? { strategy } : {}),
           }),
+          signal: ctrl.signal,
         });
         const data = await res.json();
         // Tiempo mínimo de "pensando" para que no parpadee el indicador
@@ -328,10 +385,19 @@ export function AsistenteChat({
         }
         refreshChats();
       } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          setMessages((m) => [
+            ...m,
+            { role: 'assistant', text: '⏹ Generación detenida.' },
+          ]);
+          return;
+        }
         setMessages((m) => [
           ...m,
           { role: 'assistant', text: `⚠️ ${err instanceof Error ? err.message : 'Error al contactar a Entrophy'}` },
         ]);
+      } finally {
+        abortRef.current = null;
       }
     });
   }
@@ -393,45 +459,220 @@ export function AsistenteChat({
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
   };
+
+  // ---------- Composer: chips de contexto, adjuntos y comandos "/" ----------
+  const MAX_INPUT = 4000;
+  const CONTEXT_PRESETS = ['Panel admin', 'Catálogo de descargas', 'Rango: hoy', 'Solo lectura'];
+  const SLASH_COMMANDS = [
+    { cmd: '/nuevo', desc: 'Iniciar una conversación nueva' },
+    { cmd: '/limpiar', desc: 'Vaciar el texto del composer' },
+    { cmd: '/contexto', desc: 'Mostrar u ocultar chips de contexto' },
+  ];
+  const slashMatches =
+    input.startsWith('/') && !input.includes(' ')
+      ? SLASH_COMMANDS.filter((c) => c.cmd.startsWith(input.toLowerCase()))
+      : [];
+  const slashVisible = slashOpen && slashMatches.length > 0;
+
+  const runSlash = (cmd: string) => {
+    setInput('');
+    setSlashOpen(false);
+    if (taRef.current) taRef.current.style.height = 'auto';
+    if (cmd === '/nuevo') newChat();
+    else if (cmd === '/limpiar') setInput('');
+    else if (cmd === '/contexto') {
+      // Alterna la fila de presets de contexto
+      setShowCtxPresets((s) => !s);
+    }
+  };
+
   const composerForm = (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        send();
-      }}
-      className={
-        showEmpty
-          ? 'entrophy-composer entrophy-composer-pill relative z-10 flex w-full items-end gap-2 rounded-3xl border border-[#a3b545]/25 bg-black/40 p-2 backdrop-blur-md'
-          : 'entrophy-composer entrophy-composer-pill relative z-[1] mx-3 mb-3 mt-auto flex w-[calc(100%-1.5rem)] items-end gap-2 self-center rounded-3xl border border-[#a3b545]/15 bg-black/40 p-2 backdrop-blur-md'
-      }
-    >
-      <textarea
-        ref={taRef}
-        value={input}
-        onChange={(e) => {
-          setInput(e.target.value);
-          autoGrow(e.target);
+    <div className="w-full">
+      {/* Chips activos: contexto y adjuntos (viajan como sufijo en el
+          payload, sin ensuciar la burbuja visible) */}
+      {(ctxChips.length > 0 || attachChips.length > 0 || showCtxPresets) && (
+        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+          {ctxChips.map((c) => (
+            <span
+              key={c}
+              className="flex items-center gap-1 rounded-full border border-[#a3b545]/30 bg-[#a3b545]/10 px-2.5 py-1 text-[10px] font-medium text-[#dce99d]"
+            >
+              <Tag size={10} /> {c}
+              <button
+                type="button"
+                onClick={() => setCtxChips((cs) => cs.filter((x) => x !== c))}
+                aria-label={`Quitar contexto ${c}`}
+                className="rounded-full p-0.5 hover:bg-white/10"
+              >
+                <X size={10} />
+              </button>
+            </span>
+          ))}
+          {attachChips.map((a, i) => (
+            <span
+              key={`${a.name}-${i}`}
+              className="flex items-center gap-1 rounded-full border border-sky-400/30 bg-sky-400/10 px-2.5 py-1 text-[10px] font-medium text-sky-200"
+            >
+              <Paperclip size={10} /> {a.name}
+              <button
+                type="button"
+                onClick={() => setAttachChips((as) => as.filter((_, j) => j !== i))}
+                aria-label={`Quitar adjunto ${a.name}`}
+                className="rounded-full p-0.5 hover:bg-white/10"
+              >
+                <X size={10} />
+              </button>
+            </span>
+          ))}
+          {showCtxPresets &&
+            CONTEXT_PRESETS.filter((p) => !ctxChips.includes(p)).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => {
+                  setCtxChips((cs) => [...cs, p]);
+                  setShowCtxPresets(false);
+                }}
+                className="rounded-full border border-dashed border-[#a3b545]/40 px-2.5 py-1 text-[10px] text-muted transition-colors hover:border-[#a3b545]/70 hover:text-bone"
+              >
+                + {p}
+              </button>
+            ))}
+        </div>
+      )}
+
+      {/* Menú de comandos "/" */}
+      {slashVisible && (
+        <div className="entrophy-composer mb-2 overflow-hidden rounded-2xl border border-[#a3b545]/25 bg-[#070b14]/95 shadow-xl backdrop-blur">
+          {slashMatches.map((c) => (
+            <button
+              key={c.cmd}
+              type="button"
+              onClick={() => runSlash(c.cmd)}
+              className="flex w-full items-center gap-3 px-3.5 py-2 text-left transition-colors hover:bg-[#a3b545]/10"
+            >
+              <span className="font-mono text-xs font-semibold text-[#cfe08a]">{c.cmd}</span>
+              <span className="text-[11px] text-muted">{c.desc}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          send();
         }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            send();
-          }
-        }}
-        placeholder="Pregúntale a Entrophy…"
-        rows={1}
-        className={`${inputCls} resize-none overflow-hidden py-2 leading-6`}
-        disabled={pending}
-      />
-      <button
-        type="submit"
-        disabled={pending || !input.trim()}
-        aria-label="Enviar mensaje"
-        className="entrophy-send shrink-0"
+        className={
+          showEmpty
+            ? 'entrophy-composer entrophy-composer-pill relative z-10 flex w-full items-end gap-2 rounded-3xl border border-[#a3b545]/25 bg-black/40 p-2 backdrop-blur-md'
+            : 'entrophy-composer entrophy-composer-pill relative z-[1] mx-3 mb-3 mt-auto flex w-[calc(100%-1.5rem)] items-end gap-2 self-center rounded-3xl border border-[#a3b545]/15 bg-black/40 p-2 backdrop-blur-md'
+        }
       >
-        <Send size={17} />
-      </button>
-    </form>
+        {/* Adjuntar (stub): el backend aún no procesa binarios; el nombre
+            viaja como nota en el payload para que Entrophy lo sepa. */}
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          title="Adjuntar archivo (el contenido se referencia por nombre)"
+          aria-label="Adjuntar archivo"
+          className="mb-0.5 shrink-0 rounded-xl p-2 text-muted transition-colors hover:bg-white/10 hover:text-bone focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545]"
+        >
+          <Paperclip size={16} />
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            if (files.length) {
+              setAttachChips((as) => [
+                ...as,
+                ...files.map((f) => ({ name: f.name, size: f.size })),
+              ]);
+            }
+            e.target.value = '';
+          }}
+        />
+        {/* Chips de contexto rápidos */}
+        <button
+          type="button"
+          onClick={() => setShowCtxPresets((s) => !s)}
+          title="Chips de contexto"
+          aria-label="Alternar chips de contexto"
+          aria-pressed={showCtxPresets}
+          className={`mb-0.5 shrink-0 rounded-xl p-2 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545] ${
+            ctxChips.length > 0 || showCtxPresets
+              ? 'bg-[#a3b545]/15 text-[#cfe08a]'
+              : 'text-muted hover:bg-white/10 hover:text-bone'
+          }`}
+        >
+          <Tag size={16} />
+        </button>
+        <div className="relative min-w-0 flex-1">
+          <textarea
+            ref={taRef}
+            value={input}
+            onChange={(e) => {
+              setInput(e.target.value);
+              setSlashOpen(e.target.value.startsWith('/'));
+              autoGrow(e.target);
+            }}
+            onKeyDown={(e) => {
+              if (slashVisible && e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                runSlash(slashMatches[0].cmd);
+                return;
+              }
+              if (e.key === 'Escape' && slashVisible) {
+                setSlashOpen(false);
+                return;
+              }
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            placeholder="Pregúntale a Entrophy…  ( / para comandos )"
+            rows={1}
+            maxLength={8000}
+            className={`${inputCls} resize-none overflow-hidden border-0 bg-transparent py-2 leading-6 focus:border-0`}
+          />
+          {/* Contador sutil al acercarse al límite */}
+          {input.length > MAX_INPUT * 0.8 && (
+            <span
+              className={`pointer-events-none absolute -top-4 right-1 text-[10px] ${
+                input.length >= MAX_INPUT ? 'text-red-300' : 'text-muted'
+              }`}
+            >
+              {input.length.toLocaleString()}/{MAX_INPUT.toLocaleString()}
+            </span>
+          )}
+        </div>
+        {pending ? (
+          <button
+            type="button"
+            onClick={stopGeneration}
+            aria-label="Detener generación"
+            title="Detener"
+            className="entrophy-send entrophy-send-stop shrink-0"
+          >
+            <Square size={14} className="fill-current" />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={!input.trim()}
+            aria-label="Enviar mensaje"
+            className="entrophy-send shrink-0"
+          >
+            <Send size={17} />
+          </button>
+        )}
+      </form>
+    </div>
   );
   const composer = showEmpty ? (
     <div className="entrophy-rise relative z-10 mt-6 w-full" style={{ animationDelay: '0.32s' }}>
@@ -560,8 +801,26 @@ export function AsistenteChat({
             <p className="truncate font-display text-sm font-bold text-[#cfe08a]">
               {prefs?.assistant_name ?? 'Entrophy'}
             </p>
-            <p className="truncate text-[11px] text-muted">
-              {loadingChat ? 'Abriendo…' : chats.find((c) => c.id === chatId)?.title ?? 'Nueva conversación'}
+            <p className="flex items-center gap-1.5 truncate text-[11px] text-muted">
+              {/* Indicador discreto de estado de conexión */}
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  chatsError
+                    ? 'bg-red-400'
+                    : chatsReady
+                      ? 'bg-emerald-400'
+                      : 'bg-amber-300'
+                }`}
+                aria-hidden
+              />
+              <span className="truncate">
+                {loadingChat
+                  ? 'Abriendo…'
+                  : chats.find((c) => c.id === chatId)?.title ?? 'Nueva conversación'}
+              </span>
+              <span className="shrink-0 text-muted/60">
+                · {chatsError ? 'sin conexión' : chatsReady ? 'en línea' : 'conectando…'}
+              </span>
             </p>
           </div>
           <div className="ml-auto flex items-center gap-2">
@@ -603,11 +862,15 @@ export function AsistenteChat({
           </div>
         </div>
 
-        {/* Mensajes — key por conversación para la transición de entrada */}
+        {/* Mensajes — key por conversación para la transición de entrada.
+            El hilo se centra con max-w-3xl (ancho de lectura óptimo,
+            estilo Claude/ChatGPT) dentro del área con scroll completa. */}
         <div
           key={chatId ?? 'new'}
-          className="entrophy-messages entrophy-view-in relative flex-1 space-y-3 overflow-y-auto overflow-x-hidden p-4"
+          onScroll={onMessagesScroll}
+          className="entrophy-messages entrophy-view-in relative flex-1 overflow-y-auto overflow-x-hidden p-4"
         >
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
           {loadingChat && (
             <div className="space-y-3 py-2">
               <div className="entrophy-shimmer h-10 w-2/3" />
@@ -663,18 +926,23 @@ export function AsistenteChat({
               </div>
             </div>
           ) : null}
-          {messages.map((m, i) => (
-            <div key={i} className="space-y-2">
+          {messages.map((m, i) => {
+            const isLast = i === messages.length - 1;
+            const isError =
+              m.role === 'assistant' &&
+              (m.text.startsWith('⚠️') || m.text.startsWith('❌') || m.text.startsWith('⏹'));
+            return (
+            <div key={i} className="group/msg space-y-2">
               <div
                 className={`flex ${m.role === 'user' ? 'justify-end entrophy-msg-user' : 'justify-start entrophy-msg-ai-in'}`}
               >
                 <div
-                  className={`max-w-[90%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                  className={`text-sm leading-relaxed ${
                     m.role === 'user'
-                      ? `whitespace-pre-wrap bg-indigo-primary/25 text-bone ${
+                      ? `max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-indigo-primary/20 px-4 py-2.5 text-bone ${
                           i === 0 && freshAnim ? 'entrophy-extend-right' : ''
                         }`
-                      : `entrophy-msg-ai text-bone ${
+                      : `entrophy-msg-ai w-full rounded-2xl px-4 py-3 text-bone ${
                           i === 1 && freshAnim ? 'entrophy-extend-left' : ''
                         }`
                   }`}
@@ -690,6 +958,36 @@ export function AsistenteChat({
                   )}
                 </div>
               </div>
+
+              {/* Acciones + seguimiento solo en la última respuesta y
+                  sin streaming en curso (estilo Perplexity/Cursor) */}
+              {m.role === 'assistant' && isLast && !pending && (
+                <div className="ml-1 flex flex-col gap-2">
+                  <MessageActions
+                    text={m.text}
+                    canRegenerate={!isError}
+                    onRegenerate={() => send(lastUserText.current ?? undefined, { regenerate: true })}
+                    isError={isError}
+                    onRetry={() =>
+                      lastUserText.current &&
+                      send(lastUserText.current, { regenerate: true })
+                    }
+                  />
+                  {!isError && (
+                    <FollowUpChips
+                      text={m.text}
+                      onPick={(t) => {
+                        setInput(t);
+                        setSlashOpen(false);
+                        requestAnimationFrame(() => {
+                          taRef.current?.focus();
+                          autoGrow(taRef.current!);
+                        });
+                      }}
+                    />
+                  )}
+                </div>
+              )}
 
               {/* Modo ensayo: respuestas alternativas de otros modelos */}
               {m.role === 'assistant' && m.ensemble && (
@@ -715,7 +1013,8 @@ export function AsistenteChat({
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
 
           {/* Indicador de pensamiento */}
           {pending && (
@@ -753,6 +1052,9 @@ export function AsistenteChat({
             ),
           )}
           <div ref={bottomRef} />
+          </div>
+          {/* Salto al final cuando el usuario sube a leer */}
+          <JumpToBottom visible={showJump} onClick={jumpToBottom} />
         </div>
 
         {/* Input (solo cuando hay conversación activa) */}
@@ -781,6 +1083,11 @@ const mdComponents = {
     void node;
     return <a {...props} target="_blank" rel="noreferrer" />;
   },
+  // Bloques de código con botón "Copiar" (estilo ChatGPT/Claude)
+  pre: ({ node, ...props }: React.ComponentProps<'pre'> & { node?: unknown }) => {
+    void node;
+    return <PreBlock {...props} />;
+  },
   table: ({ node, ...props }: React.ComponentProps<'table'> & { node?: unknown }) => {
     void node;
     return (
@@ -792,6 +1099,42 @@ const mdComponents = {
 };
 
 // ---------- Sidebar de conversaciones ----------
+// Historial agrupado por tiempo (Hoy / Ayer / Últimos 7 días / Anteriores)
+// con buscador instantáneo y chats fijados (pin persistido en
+// localStorage — el backend aún no tiene columna de pin).
+
+const PINNED_KEY = 'entrophy-pinned-chats';
+
+function loadPinned(): string[] {
+  try {
+    const raw = localStorage.getItem(PINNED_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function timeGroup(iso: string): string {
+  const t = new Date(iso).getTime();
+  const now = Date.now();
+  const day = 864e5;
+  if (now - t < day) return 'Hoy';
+  if (now - t < 2 * day) return 'Ayer';
+  if (now - t < 7 * day) return 'Últimos 7 días';
+  return 'Anteriores';
+}
+
+function relTime(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const h = Math.floor(diff / 36e5);
+  if (h < 1) return 'ahora';
+  if (h < 24) return `hace ${h}h`;
+  const d = Math.floor(h / 24);
+  if (d === 1) return 'ayer';
+  if (d < 7) return `hace ${d}d`;
+  return new Date(iso).toLocaleDateString('es-VE', { day: '2-digit', month: 'short' });
+}
 
 function ConversationsSidebar({
   chats,
@@ -819,6 +1162,134 @@ function ConversationsSidebar({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [pinned, setPinned] = useState<string[]>([]);
+
+  // Pins se cargan diferido desde localStorage (evita mismatch de
+  // hidratación y setState síncrono en el efecto).
+  useEffect(() => {
+    queueMicrotask(() => setPinned(loadPinned()));
+  }, []);
+
+  const togglePin = (id: string) => {
+    setPinned((p) => {
+      const next = p.includes(id) ? p.filter((x) => x !== id) : [id, ...p];
+      try {
+        localStorage.setItem(PINNED_KEY, JSON.stringify(next));
+      } catch {
+        /* sin persistencia disponible */
+      }
+      return next;
+    });
+  };
+
+  const q = query.trim().toLowerCase();
+  const visible = q
+    ? chats.filter(
+        (c) =>
+          c.title.toLowerCase().includes(q) ||
+          (c.preview ?? '').toLowerCase().includes(q),
+      )
+    : chats;
+
+  // Fijados primero, luego grupos temporales en orden cronológico.
+  const pinnedChats = visible.filter((c) => pinned.includes(c.id));
+  const GROUPS = ['Hoy', 'Ayer', 'Últimos 7 días', 'Anteriores'];
+  const grouped = GROUPS.map((g) => ({
+    label: g,
+    items: visible.filter((c) => !pinned.includes(c.id) && timeGroup(c.updated_at) === g),
+  })).filter((g) => g.items.length > 0);
+
+  const renderItem = (c: EntrophyChatItem) => (
+    <div
+      key={c.id}
+      className={`group flex items-center gap-2 rounded-xl border border-transparent px-3 py-2.5 transition-colors duration-150 ${
+        deletingId === c.id
+          ? 'entrophy-bubble-pop'
+          : activeId === c.id
+            ? 'border-[#a3b545]/40 bg-[#a3b545]/12 shadow-[0_0_16px_rgba(163,181,69,0.12)]'
+            : 'hover:border-[#a3b545]/20 hover:bg-white/4'
+      }`}
+    >
+      {renamingId === c.id ? (
+        <input
+          value={renameText}
+          onChange={(e) => setRenameText(e.target.value)}
+          onKeyDown={async (e) => {
+            if (e.key === 'Enter') {
+              await onRename(c.id, renameText);
+              setRenamingId(null);
+            }
+            if (e.key === 'Escape') setRenamingId(null);
+          }}
+          className="min-w-0 flex-1 rounded-lg border border-[#a3b545]/40 bg-space-deep px-2 py-1 text-xs text-bone outline-none"
+          autoFocus
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={() => onSelect(c.id)}
+          className="min-w-0 flex-1 text-left"
+          title={c.preview ?? c.title}
+        >
+          <span className="flex items-center gap-1.5">
+            <span className="truncate text-xs font-semibold text-bone">{c.title}</span>
+            {pinned.includes(c.id) && (
+              <Pin size={10} className="shrink-0 text-[#cfe08a]" aria-label="Fijada" />
+            )}
+          </span>
+          <span className="mt-0.5 flex items-center gap-1.5">
+            {c.preview && (
+              <span className="truncate text-[10px] text-muted">{c.preview}</span>
+            )}
+            {/* Micro-badge temporal discreto */}
+            <span className="ml-auto shrink-0 text-[9px] text-muted/60">
+              {relTime(c.updated_at)}
+            </span>
+          </span>
+        </button>
+      )}
+      {renamingId !== c.id && (
+        <span className="hidden shrink-0 gap-0.5 group-hover:flex items-center">
+          <button
+            type="button"
+            onClick={() => togglePin(c.id)}
+            className={`rounded-lg p-1.5 transition-colors ${
+              pinned.includes(c.id)
+                ? 'text-[#cfe08a]'
+                : 'text-muted hover:text-bone hover:bg-white/8'
+            }`}
+            title={pinned.includes(c.id) ? 'Desfijar' : 'Fijar arriba'}
+          >
+            <Pin size={12} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRenamingId(c.id);
+              setRenameText(c.title);
+            }}
+            className="rounded-lg p-1.5 text-muted hover:text-bone hover:bg-white/8 transition-colors"
+            title="Renombrar"
+          >
+            <Pencil size={12} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (deletingId) return;
+              setDeletingId(c.id);
+              setTimeout(() => void onDelete(c.id), 480);
+            }}
+            className="rounded-lg p-1.5 text-muted hover:text-red-300 hover:bg-white/8 transition-colors"
+            title="Eliminar"
+          >
+            <Trash2 size={12} />
+          </button>
+        </span>
+      )}
+    </div>
+  );
 
   return (
     <div className="entrophy-messages entrophy-sidebar flex h-full w-full flex-col border-r border-[#a3b545]/15">
@@ -828,7 +1299,7 @@ function ConversationsSidebar({
           <button
             type="button"
             onClick={onNew}
-            className="flex items-center gap-1 rounded-lg border border-[#a3b545]/25 bg-[#a3b545]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#dce99d] transition-all hover:border-[#a3b545]/50 hover:bg-[#a3b545]/20 active:scale-95"
+            className="flex items-center gap-1 rounded-lg border border-[#a3b545]/25 bg-[#a3b545]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#dce99d] transition-all duration-150 hover:border-[#a3b545]/50 hover:bg-[#a3b545]/20 active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545]"
           >
             <MessageSquarePlus size={13} /> Nueva
           </button>
@@ -844,7 +1315,31 @@ function ConversationsSidebar({
           )}
         </div>
       </div>
-      <div className="flex-1 space-y-1 overflow-y-auto p-3">
+
+      {/* Buscador instantáneo */}
+      <div className="border-b border-[#a3b545]/10 px-3 py-2">
+        <div className="flex items-center gap-2 rounded-lg border border-space-border bg-space-deep/60 px-2.5 py-1.5">
+          <Search size={12} className="shrink-0 text-muted" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Buscar conversación…"
+            className="w-full bg-transparent text-[11px] text-bone outline-none placeholder:text-muted/60"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              aria-label="Limpiar búsqueda"
+              className="text-muted hover:text-bone"
+            >
+              <X size={11} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex-1 space-y-3 overflow-y-auto p-3">
         {!chatsReady ? (
           <>
             {[0, 1, 2, 3].map((i) => (
@@ -865,77 +1360,33 @@ function ConversationsSidebar({
               </button>
             )}
           </div>
-        ) : chats.length === 0 ? (
+        ) : visible.length === 0 ? (
           <div className="px-2 py-4 text-center">
-            <p className="text-[11px] text-muted">Sin conversaciones todavía.</p>
-            <p className="mt-1 text-[10px] text-muted/70">Crea una nueva para empezar</p>
+            <p className="text-[11px] text-muted">
+              {q ? 'Sin resultados para la búsqueda.' : 'Sin conversaciones todavía.'}
+            </p>
+            {!q && <p className="mt-1 text-[10px] text-muted/70">Crea una nueva para empezar</p>}
           </div>
         ) : null}
-        {chatsReady && chats.map((c) => (
-          <div
-            key={c.id}
-            className={`group flex items-center gap-2 rounded-xl border border-transparent px-3 py-2.5 transition-colors ${
-              deletingId === c.id
-                ? 'entrophy-bubble-pop'
-                : activeId === c.id
-                  ? 'border-[#a3b545]/40 bg-[#a3b545]/12 shadow-[0_0_16px_rgba(163,181,69,0.12)]'
-                  : 'hover:border-[#a3b545]/20 hover:bg-white/4'
-            }`}
-          >
-            {renamingId === c.id ? (
-              <input
-                value={renameText}
-                onChange={(e) => setRenameText(e.target.value)}
-                onKeyDown={async (e) => {
-                  if (e.key === 'Enter') {
-                    await onRename(c.id, renameText);
-                    setRenamingId(null);
-                  }
-                  if (e.key === 'Escape') setRenamingId(null);
-                }}
-                className="min-w-0 flex-1 rounded-lg border border-[#a3b545]/40 bg-space-deep px-2 py-1 text-xs text-bone outline-none"
-                autoFocus
-              />
-            ) : (
-              <button
-                type="button"
-                onClick={() => onSelect(c.id)}
-                className="min-w-0 flex-1 text-left"
-                title={c.preview ?? c.title}
-              >
-                <p className="truncate text-xs font-semibold text-bone">{c.title}</p>
-                {c.preview && <p className="truncate text-[10px] text-muted mt-0.5">{c.preview}</p>}
-              </button>
-            )}
-            {renamingId !== c.id && (
-              <span className="hidden shrink-0 gap-0.5 group-hover:flex items-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRenamingId(c.id);
-                    setRenameText(c.title);
-                  }}
-                  className="rounded-lg p-1.5 text-muted hover:text-bone hover:bg-white/8 transition-colors"
-                  title="Renombrar"
-                >
-                  <Pencil size={12} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (deletingId) return;
-                    setDeletingId(c.id);
-                    setTimeout(() => void onDelete(c.id), 480);
-                  }}
-                  className="rounded-lg p-1.5 text-muted hover:text-red-300 hover:bg-white/8 transition-colors"
-                  title="Eliminar"
-                >
-                  <Trash2 size={12} />
-                </button>
-              </span>
-            )}
+
+        {chatsReady && pinnedChats.length > 0 && (
+          <div>
+            <p className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted/70">
+              Fijadas
+            </p>
+            <div className="space-y-1">{pinnedChats.map(renderItem)}</div>
           </div>
-        ))}
+        )}
+
+        {chatsReady &&
+          grouped.map((g) => (
+            <div key={g.label}>
+              <p className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted/70">
+                {g.label}
+              </p>
+              <div className="space-y-1">{g.items.map(renderItem)}</div>
+            </div>
+          ))}
       </div>
     </div>
   );

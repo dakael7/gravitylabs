@@ -2479,3 +2479,20 @@ html[data-theme='light'] ::-webkit-scrollbar-thumb {
     -webkit-mask-image: linear-gradient(to right, black 78%, transparent 100%);
   }
 }
+
+/* ---------- Composer de Entrophy: botón "Detener" ---------- */
+.entrophy-send-stop {
+  animation: none !important;
+  color: #fff;
+  background: linear-gradient(135deg, #f87171 0%, #dc2626 100%);
+  border-color: rgba(248, 113, 113, 0.45);
+  box-shadow:
+    0 4px 16px rgba(220, 38, 38, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.entrophy-send-stop:hover {
+  filter: brightness(1.1);
+  box-shadow:
+    0 6px 22px rgba(220, 38, 38, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
