@@ -20,6 +20,26 @@ export interface EntrophyChatItem {
   preview?: string | null;
 }
 
+// Preview legible para la sidebar: quita sintaxis Markdown cruda
+// (bloques de código, negritas, enlaces, encabezados, viñetas) y
+// colapsa saltos de línea antes de truncar.
+function previewText(raw: string): string | null {
+  const clean = raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/(\*\*|__)(.*?)\1/g, '$2')
+    .replace(/(\*|_)(.*?)\1/g, '$2')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/^#{1,6}\s*/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/\|/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return clean || null;
+}
+
 export async function entrophyListChats(): Promise<Result<EntrophyChatItem[]>> {
   try {
     const supabase = await createClient();
@@ -54,7 +74,7 @@ export async function entrophyListChats(): Promise<Result<EntrophyChatItem[]>> {
         id: c.id,
         title: c.title,
         updated_at: c.updated_at,
-        preview: lastByChat.get(c.id)?.slice(0, 80) ?? null,
+        preview: lastByChat.has(c.id) ? previewText(lastByChat.get(c.id)!) : null,
       })),
     );
   } catch (e) {

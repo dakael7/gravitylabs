@@ -454,6 +454,17 @@ export function AsistenteChat({
   ];
 
   const showEmpty = !loadingChat && messages.length === 0;
+  // Evita duplicados visuales: dos turnos de usuario consecutivos con
+  // texto identico (reintentos o estados repetidos) se muestran una vez.
+  const renderMessages = messages.filter(
+    (m, i) =>
+      !(
+        m.role === 'user' &&
+        i > 0 &&
+        messages[i - 1].role === 'user' &&
+        messages[i - 1].text === m.text
+      ),
+  );
   const taRef = useRef<HTMLTextAreaElement>(null);
   const autoGrow = (el: HTMLTextAreaElement) => {
     el.style.height = 'auto';
@@ -565,8 +576,8 @@ export function AsistenteChat({
         }}
         className={
           showEmpty
-            ? 'entrophy-composer entrophy-composer-pill relative z-10 flex w-full items-end gap-2 rounded-3xl border border-[#a3b545]/25 bg-black/40 p-2 backdrop-blur-md'
-            : 'entrophy-composer entrophy-composer-pill relative z-[1] mx-3 mb-3 mt-auto flex w-[calc(100%-1.5rem)] items-end gap-2 self-center rounded-3xl border border-[#a3b545]/15 bg-black/40 p-2 backdrop-blur-md'
+            ? 'entrophy-composer entrophy-composer-pill relative z-10 flex w-full items-end gap-2.5 rounded-3xl border border-[#a3b545]/25 bg-black/40 p-2 backdrop-blur-md'
+            : 'entrophy-composer entrophy-composer-pill relative z-[1] mx-3 mb-3 mt-auto flex w-[calc(100%-1.5rem)] items-end gap-2.5 self-center rounded-3xl border border-[#a3b545]/15 bg-black/40 p-2 backdrop-blur-md'
         }
       >
         {/* Adjuntar (stub): el backend aún no procesa binarios; el nombre
@@ -611,7 +622,7 @@ export function AsistenteChat({
         >
           <Tag size={16} />
         </button>
-        <div className="relative min-w-0 flex-1">
+        <div className="group/field relative min-w-0 flex-1">
           <textarea
             ref={taRef}
             value={input}
@@ -635,11 +646,15 @@ export function AsistenteChat({
                 send();
               }
             }}
-            placeholder="Pregúntale a Entrophy…  ( / para comandos )"
+            placeholder="Pregúntale a Entrophy…"
             rows={1}
             maxLength={8000}
-            className={`${inputCls} resize-none overflow-hidden border-0 bg-transparent py-2 leading-6 focus:border-0`}
+            className={`${inputCls} resize-none overflow-hidden border-0 bg-transparent px-2 py-2 leading-6 focus:border-0`}
           />
+          {/* Badge sutil del atajo "/" — aparece solo con el foco */}
+          <span className="pointer-events-none absolute bottom-1.5 right-2 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[9px] text-muted/70 opacity-0 transition-opacity duration-150 group-focus-within/field:opacity-100">
+            / comandos
+          </span>
           {/* Contador sutil al acercarse al límite */}
           {input.length > MAX_INPUT * 0.8 && (
             <span
@@ -870,7 +885,7 @@ export function AsistenteChat({
           onScroll={onMessagesScroll}
           className="entrophy-messages entrophy-view-in relative flex-1 overflow-y-auto overflow-x-hidden p-4"
         >
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+          <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
           {loadingChat && (
             <div className="space-y-3 py-2">
               <div className="entrophy-shimmer h-10 w-2/3" />
@@ -926,8 +941,8 @@ export function AsistenteChat({
               </div>
             </div>
           ) : null}
-          {messages.map((m, i) => {
-            const isLast = i === messages.length - 1;
+          {renderMessages.map((m, i) => {
+            const isLast = i === renderMessages.length - 1;
             const isError =
               m.role === 'assistant' &&
               (m.text.startsWith('⚠️') || m.text.startsWith('❌') || m.text.startsWith('⏹'));
@@ -959,21 +974,28 @@ export function AsistenteChat({
                 </div>
               </div>
 
-              {/* Acciones + seguimiento solo en la última respuesta y
-                  sin streaming en curso (estilo Perplexity/Cursor) */}
-              {m.role === 'assistant' && isLast && !pending && (
+              {/* Acciones en hover en cada respuesta de Entrophy
+                  (Copiar siempre; Regenerar/Reintentar solo en la
+                  última y sin streaming). Chips de seguimiento solo
+                  al final del hilo. */}
+              {m.role === 'assistant' && (
                 <div className="ml-1 flex flex-col gap-2">
                   <MessageActions
                     text={m.text}
-                    canRegenerate={!isError}
-                    onRegenerate={() => send(lastUserText.current ?? undefined, { regenerate: true })}
-                    isError={isError}
-                    onRetry={() =>
-                      lastUserText.current &&
-                      send(lastUserText.current, { regenerate: true })
+                    canRegenerate={isLast && !pending && !isError}
+                    onRegenerate={
+                      isLast
+                        ? () => send(lastUserText.current ?? undefined, { regenerate: true })
+                        : undefined
+                    }
+                    isError={isLast && isError}
+                    onRetry={
+                      isLast && lastUserText.current
+                        ? () => send(lastUserText.current ?? undefined, { regenerate: true })
+                        : undefined
                     }
                   />
-                  {!isError && (
+                  {isLast && !pending && !isError && (
                     <FollowUpChips
                       text={m.text}
                       onPick={(t) => {

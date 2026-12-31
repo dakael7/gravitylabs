@@ -140,7 +140,7 @@ export function MessageActions({
   const [vote, setVote] = useState<'up' | 'down' | null>(null);
 
   return (
-    <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/msg:opacity-100">
+    <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/msg:opacity-100 [@media(hover:none)]:opacity-60">
       <CopyButton text={text} label="Copiar respuesta" />
       {canRegenerate && onRegenerate && (
         <button
