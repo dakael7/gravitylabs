@@ -629,26 +629,103 @@ export function AsistenteChat({
   // ---------- Composer: chips de contexto, adjuntos y comandos "/" ----------
   const MAX_INPUT = 4000;
   const CONTEXT_PRESETS = ['Panel admin', 'Catálogo de descargas', 'Rango: hoy', 'Solo lectura'];
-  const SLASH_COMMANDS = [
-    { cmd: '/nuevo', desc: 'Iniciar una conversación nueva' },
-    { cmd: '/limpiar', desc: 'Vaciar el texto del composer' },
-    { cmd: '/contexto', desc: 'Mostrar u ocultar chips de contexto' },
-  ];
-  const slashMatches =
-    input.startsWith('/') && !input.includes(' ')
-      ? SLASH_COMMANDS.filter((c) => c.cmd.startsWith(input.toLowerCase()))
-      : [];
-  const slashVisible = slashOpen && slashMatches.length > 0;
 
-  const runSlash = (cmd: string) => {
-    setInput('');
+  // Catálogo tipado de comandos "/": añadir uno nuevo es solo
+  // agregar una entrada aquí (cmd, descripción, categoría y, si
+  // aplica, argumento libre + constructor de prompt estructurado).
+  type SlashCategory = 'Datos' | 'Control' | 'Hilo';
+  interface SlashCommand {
+    cmd: string;
+    desc: string;
+    cat: SlashCategory;
+    /** true si admite argumento libre tras un espacio (ej. /catalogo prices) */
+    takesArg?: boolean;
+    /** Prompt estructurado que se envía al pulsar Enter con argumento */
+    build?: (arg: string) => string;
+  }
+  const SLASH_COMMANDS: SlashCommand[] = [
+    { cmd: '/resumen', desc: 'Resumen ejecutivo del panel y alertas clave', cat: 'Datos' },
+    { cmd: '/licencias', desc: 'Licencias por vencer o clientes en riesgo', cat: 'Datos' },
+    { cmd: '/cobranza', desc: 'Cartera pendiente y vencimientos', cat: 'Datos' },
+    {
+      cmd: '/catalogo',
+      desc: 'Apps, builds y rutas descargables',
+      cat: 'Datos',
+      takesArg: true,
+      build: (a) =>
+        `Catálogo de descargas — filtra por "${a}": builds pendientes, rutas de descarga y apps publicadas.`,
+    },
+    { cmd: '/logs', desc: 'Errores recientes y diagnósticos', cat: 'Datos' },
+    { cmd: '/contexto', desc: 'Mostrar u ocultar chips de contexto', cat: 'Control' },
+    { cmd: '/modo', desc: 'Cambiar el modo de respuesta (concisa/equilibrada/detallada)', cat: 'Control' },
+    { cmd: '/nuevo', desc: 'Iniciar una conversación nueva', cat: 'Hilo' },
+    { cmd: '/limpiar', desc: 'Vaciar el texto del composer', cat: 'Hilo' },
+  ];
+
+  // Estado del menú "/" derivado del input en cada render:
+  // - slashQuery: texto tras la "/" inicial.
+  // - slashCmdTok: nombre del comando (token anterior al primer espacio).
+  // - slashArg: argumento libre ya tecleado tras el espacio.
+  const slashQuery = input.startsWith('/') ? input.slice(1) : null;
+  const slashSpace = slashQuery?.indexOf(' ') ?? -1;
+  const slashCmdTok =
+    slashQuery !== null
+      ? (slashSpace === -1 ? slashQuery : slashQuery.slice(0, slashSpace)).toLowerCase()
+      : '';
+  const slashArg =
+    slashQuery !== null && slashSpace !== -1 ? slashQuery.slice(slashSpace + 1).trim() : '';
+  const slashBase = SLASH_COMMANDS.find((c) => c.cmd.slice(1) === slashCmdTok);
+  // El menú solo existe mientras se escribe el NOMBRE del comando
+  // (sin espacio final ni argumento); con argumento se compone el
+  // prompt directamente y Enter lo envía estructurado.
+  const slashTypingName =
+    slashQuery !== null && slashArg === '' && !/\s$/.test(slashQuery);
+  const slashMatches = slashTypingName
+    ? SLASH_COMMANDS.filter((c) => {
+        const q = slashCmdTok;
+        return (
+          c.cmd.slice(1).startsWith(q) ||
+          c.desc.toLowerCase().includes(q) ||
+          c.cat.toLowerCase().includes(q)
+        );
+      })
+    : [];
+  const slashVisible = slashOpen && slashMatches.length > 0;
+  // Índice resaltado para navegación con flechas (se reinicia al
+  // cambiar el set de coincidencias).
+  const [slashIdx, setSlashIdx] = useState(0);
+  useEffect(() => {
+    queueMicrotask(() => setSlashIdx(0));
+  }, [slashCmdTok, slashVisible]);
+  // Modo argumento: comando válido con takesArg y texto tras el espacio.
+  const slashArgMode = slashArg !== '' && slashBase?.takesArg === true;
+  const slashIdxSafe = Math.min(slashIdx, Math.max(slashMatches.length - 1, 0));
+
+  const runSlash = (name: string) => {
+    const def = SLASH_COMMANDS.find((c) => c.cmd === name);
     setSlashOpen(false);
+    setSlashIdx(0);
     if (taRef.current) taRef.current.style.height = 'auto';
-    if (cmd === '/nuevo') newChat();
-    else if (cmd === '/limpiar') setInput('');
-    else if (cmd === '/contexto') {
+    if (def?.takesArg) {
+      // Comandos de consulta: deja "/cmd " en el input para que el
+      // usuario escriba el argumento; Enter envía el prompt armado.
+      setInput(`${name} `);
+      return;
+    }
+    setInput('');
+    if (name === '/nuevo') newChat();
+    else if (name === '/limpiar') {
+      /* input ya quedó vacío arriba */
+    } else if (name === '/contexto') {
       // Alterna la fila de presets de contexto
       setShowCtxPresets((s) => !s);
+    } else if (name === '/modo') {
+      // Rota el modo de respuesta (verbosity) y persiste la preferencia.
+      const order: EntrophyPrefs['verbosity'][] = ['concisa', 'equilibrada', 'detallada'];
+      const cur = prefs?.verbosity ?? 'equilibrada';
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      setPrefs((p) => (p ? { ...p, verbosity: next } : p));
+      entrophySavePrefs({ verbosity: next });
     }
   };
 
@@ -712,20 +789,44 @@ export function AsistenteChat({
         </div>
       )}
 
-      {/* Menú de comandos "/" */}
+      {/* Menú de comandos "/": filtro en vivo, navegación con
+          flechas y micro-badge de categoría a la derecha. */}
       {slashVisible && (
         <div className="entrophy-composer mb-2 overflow-hidden rounded-2xl border border-[#a3b545]/25 bg-[#070b14]/95 shadow-xl backdrop-blur">
-          {slashMatches.map((c) => (
-            <button
-              key={c.cmd}
-              type="button"
-              onClick={() => runSlash(c.cmd)}
-              className="flex w-full items-center gap-3 px-3.5 py-2 text-left transition-colors hover:bg-[#a3b545]/10"
-            >
-              <span className="font-mono text-xs font-semibold text-[#cfe08a]">{c.cmd}</span>
-              <span className="text-[11px] text-muted">{c.desc}</span>
-            </button>
-          ))}
+          {slashMatches.map((c, i) => {
+            const selected = i === slashIdxSafe;
+            // Resalta la coincidencia dentro del nombre del comando.
+            const qi = c.cmd.toLowerCase().indexOf('/' + slashCmdTok);
+            const hit =
+              slashCmdTok && qi >= 0 ? c.cmd.slice(qi, qi + slashCmdTok.length + 1) : '';
+            const [pre, post] = hit
+              ? [c.cmd.slice(0, qi), c.cmd.slice(qi + hit.length)]
+              : [c.cmd, ''];
+            return (
+              <button
+                key={c.cmd}
+                type="button"
+                onMouseEnter={() => setSlashIdx(i)}
+                onClick={() => runSlash(c.cmd)}
+                className={`flex w-full items-center gap-3 px-3.5 py-2 text-left transition-colors ${
+                  selected ? 'bg-[#a3b545]/12' : 'hover:bg-[#a3b545]/10'
+                }`}
+              >
+                <span className="font-mono text-xs font-semibold text-[#cfe08a]">
+                  {pre}
+                  {hit && <span className="text-bone">{hit}</span>}
+                  {post}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-[11px] text-muted">{c.desc}</span>
+                {c.takesArg && (
+                  <span className="shrink-0 font-mono text-[9px] text-muted/60">[arg]</span>
+                )}
+                <span className="shrink-0 rounded border border-[#a3b545]/25 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-muted">
+                  {c.cat}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -801,14 +902,40 @@ export function AsistenteChat({
               autoGrow(e.target);
             }}
             onKeyDown={(e) => {
-              if (slashVisible && e.key === 'Enter' && !e.shiftKey) {
+              // Argumento de comando de consulta (ej. "/catalogo prices"):
+              // Enter envía el prompt estructurado construido por build().
+              if (slashArgMode && e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                runSlash(slashMatches[0].cmd);
+                const arg = slashArg;
+                const def = slashBase;
+                setInput('');
+                setSlashOpen(false);
+                if (taRef.current) taRef.current.style.height = 'auto';
+                send(def?.build ? def.build(arg) : arg);
                 return;
               }
-              if (e.key === 'Escape' && slashVisible) {
-                setSlashOpen(false);
-                return;
+              if (slashVisible) {
+                // Navegación del menú: flechas ciclan, Enter/Tab eligen,
+                // Escape cierra sin enviar.
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setSlashIdx((i) => (i + 1) % slashMatches.length);
+                  return;
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setSlashIdx((i) => (i - 1 + slashMatches.length) % slashMatches.length);
+                  return;
+                }
+                if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                  e.preventDefault();
+                  runSlash(slashMatches[slashIdxSafe].cmd);
+                  return;
+                }
+                if (e.key === 'Escape') {
+                  setSlashOpen(false);
+                  return;
+                }
               }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
