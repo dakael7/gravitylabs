@@ -2106,6 +2106,7 @@ body {
   .entrophy-welcome::before,
   .entrophy-welcome .entrophy-orb,
   .entrophy-rise,
+  .entrophy-welcome-in,
   .entrophy-composer-halo,
   .entrophy-send,
   .entrophy-composer-pill::before,
@@ -2543,4 +2544,13 @@ html[data-theme='light'] ::-webkit-scrollbar-thumb {
 
 @media (prefers-reduced-motion: reduce) {
   .entrophy-fade-chunk { animation: none; }
+}
+
+/* ---------- Micro-entrada de la bienvenida (180ms, sin scale) ---------- */
+@keyframes entrophy-welcome-in {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.entrophy-welcome-in {
+  animation: entrophy-welcome-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
