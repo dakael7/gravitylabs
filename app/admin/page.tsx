@@ -16,28 +16,53 @@ export default async function AdminDashboard() {
 
   // eslint-disable-next-line react-hooks/purity -- server component: la fecha se evalúa por request
   const since24 = new Date(Date.now() - 864e5).toISOString();
-  const [clientsRes, licensesRes, pendingRes, dlTotalRes, dl24Res] = await Promise.all([
-    supabase.from('clients').select('id', { count: 'exact', head: true }).eq('active', true),
-    supabase.from('v_licenses').select('*').order('created_at', { ascending: false }).limit(500),
-    supabase
-      .from('v_licenses')
-      .select('*')
-      .in('effective_status', ['pending_payment', 'expiring_soon', 'expired'])
-      .order('expires_at', { ascending: true })
-      .limit(50),
-    supabase.from('download_events').select('id', { count: 'exact', head: true }),
-    supabase
-      .from('download_events')
-      .select('id', { count: 'exact', head: true })
-      .gte('created_at', since24),
-  ]);
+  const [clientsRes, licensesRes, pendingRes, dlTotalRes, dl24Res, activeLicClientsRes] =
+    await Promise.all([
+      // Total de clientes registrados (solo alimenta el subtexto).
+      supabase.from('clients').select('id', { count: 'exact', head: true }),
+      supabase.from('v_licenses').select('*').order('created_at', { ascending: false }).limit(500),
+      supabase
+        .from('v_licenses')
+        .select('*')
+        .in('effective_status', ['pending_payment', 'expiring_soon', 'expired'])
+        .order('expires_at', { ascending: true })
+        .limit(50),
+      supabase.from('download_events').select('id', { count: 'exact', head: true }),
+      supabase
+        .from('download_events')
+        .select('id', { count: 'exact', head: true })
+        .gte('created_at', since24),
+      // Regla de negocio "Clientes activos": NO es el flag active del
+      // cliente ni el status de licencia aislado — es el conjunto de
+      // client_id distintos que poseen al menos una licencia vigente
+      // (effective_status='active': ni vencida, suspendida, revocada,
+      // pendiente ni archivada). Si "Licencias activas" es 0, este
+      // conteo es 0 por construcción.
+      supabase
+        .from('v_licenses')
+        .select('client_id')
+        .eq('effective_status', 'active')
+        .limit(10000),
+    ]);
 
   const licenses = (licensesRes.data ?? []) as License[];
   const alerts = (pendingRes.data ?? []) as License[];
+  const activeClientIds = new Set(
+    (activeLicClientsRes.data ?? [])
+      .map((l) => (l as { client_id: string | null }).client_id)
+      .filter((id): id is string => Boolean(id)),
+  );
 
   const countBy = (s: string) => licenses.filter((l) => l.effective_status === s).length;
   const stats = [
-    { label: 'Clientes activos', value: clientsRes.count ?? 0, href: '/admin/clientes' },
+    {
+      label: 'Clientes activos',
+      value: activeClientIds.size,
+      href: '/admin/clientes',
+      // Subtexto sutil: visibilidad de la cartera registrada total
+      // sin licencias vigentes, sin inflar la métrica principal.
+      sub: `${clientsRes.count ?? 0} registrados en total`,
+    },
     { label: 'Licencias activas', value: countBy('active'), href: '/admin/licencias' },
     { label: 'Por vencer', value: countBy('expiring_soon'), href: '/admin/cobranza' },
     { label: 'Vencidas', value: countBy('expired'), href: '/admin/cobranza' },
@@ -64,6 +89,9 @@ export default async function AdminDashboard() {
           >
             <p className="truncate text-2xl font-bold text-bone sm:text-3xl">{s.value}</p>
             <p className="mt-1 text-xs text-muted">{s.label}</p>
+            {'sub' in s && s.sub && (
+              <p className="mt-0.5 text-[10px] text-muted/60">{s.sub}</p>
+            )}
           </Link>
         ))}
       </section>

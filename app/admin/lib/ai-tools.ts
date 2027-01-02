@@ -307,8 +307,14 @@ async function findNotebook(ctx: ToolContext, ref: string) {
 const READ_TOOLS: Record<string, (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>> = {
   async resumen_general(_a, ctx) {
     const { supabase } = ctx;
-    const [clients, lics, quotes, devices] = await Promise.all([
-      supabase.from('clients').select('id', { count: 'exact', head: true }).eq('active', true),
+    const [clientsTotal, activeLicClients, lics, quotes, devices] = await Promise.all([
+      // Clientes registrados en total (solo contexto).
+      supabase.from('clients').select('id', { count: 'exact', head: true }),
+      // Misma regla de negocio que el Resumen del panel: "cliente
+      // activo" = posee al menos una licencia vigente
+      // (effective_status='active'). Conteo de client_id distintos,
+      // nunca el flag active ni un status aislado.
+      supabase.from('v_licenses').select('client_id').eq('effective_status', 'active').limit(10000),
       supabase.from('v_licenses').select('effective_status'),
       supabase.from('v_quotes').select('effective_status, total, currency'),
       supabase.from('v_devices').select('connection_status'),
@@ -328,8 +334,14 @@ const READ_TOOLS: Record<string, (args: Record<string, unknown>, ctx: ToolContex
     (devices.data ?? []).forEach((d) => {
       devCount[d.connection_status] = (devCount[d.connection_status] ?? 0) + 1;
     });
+    const activeClientIds = new Set(
+      (activeLicClients.data ?? [])
+        .map((l) => (l as { client_id: string | null }).client_id)
+        .filter((id): id is string => Boolean(id)),
+    );
     return {
-      clientes_activos: clients.count ?? 0,
+      clientes_activos: activeClientIds.size,
+      clientes_registrados: clientsTotal.count ?? 0,
       licencias_por_estado: countBy(lics.data as { effective_status: string }[] | null),
       cotizaciones_por_estado: countBy(quotes.data as { effective_status: string }[] | null),
       cotizaciones_ganadas_por_moneda: quoteTotals,
@@ -1404,7 +1416,7 @@ export const TOOL_DECLARATIONS = [
   // ---- Lectura ----
   {
     name: 'resumen_general',
-    description: 'Resumen global del panel: clientes activos, licencias por estado, cotizaciones por estado y ganadas, dispositivos por conexión.',
+    description: 'Resumen global del panel: clientes activos (con al menos una licencia vigente), total de clientes registrados, licencias por estado, cotizaciones por estado y ganadas, dispositivos por conexión.',
     parameters: obj({}),
   },
   {
