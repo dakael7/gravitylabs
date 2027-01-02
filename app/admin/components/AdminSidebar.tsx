@@ -104,27 +104,31 @@ export function AdminSidebar({
         }`}
       >
         {/* Cabecera: altura fija h-14 en ambos modos (sin saltos
-            verticales). Expandido = marca + botón a la derecha;
-            colapsado = solo el botón de expandir, centrado. */}
+            verticales). Expandido = jerarquía de marca en una sola
+            fila (título + micro-etiqueta de suite, sin la línea
+            "GRAVITY LABS" redundante) + botón de colapsar centrado
+            en el eje vertical; colapsado = solo el botón, centrado. */}
         <div
           className={`flex h-14 items-center border-b border-space-border ${
-            collapsed ? 'justify-center' : 'justify-between px-5'
+            collapsed ? 'justify-center' : 'justify-between gap-2 px-4 py-3.5'
           }`}
         >
           {!collapsed && (
             <div className="min-w-0">
-              <p className="overline whitespace-nowrap">Gravity Labs</p>
-              <p className="font-display whitespace-nowrap text-lg font-bold text-bone">
-                Panel Gravity Labs
+              <p className="truncate text-sm font-semibold tracking-tight text-bone">
+                Gravity Labs
+              </p>
+              <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
+                Console
               </p>
             </div>
           )}
           <button
             type="button"
             onClick={toggle}
-            aria-label={collapsed ? 'Expandir menú' : 'Colapsar menú'}
-            title={collapsed ? 'Expandir menú' : 'Colapsar menú'}
-            className="rounded-lg p-1.5 text-muted transition-colors hover:bg-white/5 hover:text-bone"
+            aria-label={collapsed ? 'Expandir barra lateral' : 'Colapsar barra lateral'}
+            title={collapsed ? 'Expandir barra lateral' : 'Colapsar barra lateral'}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-white/5 hover:text-bone"
           >
             {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
