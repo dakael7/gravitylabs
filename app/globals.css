@@ -2499,3 +2499,18 @@ html[data-theme='light'] ::-webkit-scrollbar-thumb {
     0 6px 22px rgba(220, 38, 38, 0.5),
     inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
+
+/* ---------- Caret de "escritura" durante el streaming visual ---------- */
+.entrophy-type-caret {
+  display: inline-block;
+  width: 0.55em;
+  margin-left: 1px;
+  color: #cfe08a;
+  animation: entrophy-caret-blink 0.9s steps(2, jump-none) infinite;
+}
+@keyframes entrophy-caret-blink {
+  50% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .entrophy-type-caret { animation: none; }
+}

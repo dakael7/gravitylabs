@@ -150,6 +150,28 @@ export function AsistenteChat({
   const fileRef = useRef<HTMLInputElement>(null);
   const [slashOpen, setSlashOpen] = useState(false);
   const [showCtxPresets, setShowCtxPresets] = useState(false);
+  // Animación de "escritura" de la respuesta: animFull es el texto
+  // completo recibido y animShown cuántos caracteres ya se revelaron.
+  // Mientras anima se pinta texto plano (nunca markdown a medias); al
+  // terminar se renderiza el Markdown limpio de golpe.
+  const [animFull, setAnimFull] = useState<string | null>(null);
+  const [animShown, setAnimShown] = useState(0);
+  const animRaf = useRef(0);
+
+  // Revelado progresivo del texto de Entrophy (~4s máx. para textos
+  // largos, mucho más rápido en respuestas cortas). El auto-scroll solo
+  // actúa si el usuario sigue pegado al fondo (stickBottom).
+  const startReveal = useCallback((full: string) => {
+    cancelAnimationFrame(animRaf.current);
+    setAnimFull(full);
+    setAnimShown(0);
+  }, []);
+
+  // Completa la animación al instante (clic en el texto o Detener).
+  const finishReveal = useCallback(() => {
+    cancelAnimationFrame(animRaf.current);
+    setAnimFull(null);
+  }, []);
 
   const refreshChats = useCallback(() => {
     entrophyListChats().then((r) => {
@@ -167,6 +189,7 @@ export function AsistenteChat({
   const openChat = useCallback((id: string) => {
     setLoadingChat(true);
     setActions([]);
+    finishReveal();
     entrophyGetChat(id).then((r) => {
       if (r.ok) {
         setChatId(id);
@@ -179,7 +202,7 @@ export function AsistenteChat({
         setSidebarOpen(false);
       }
     });
-  }, [compact]);
+  }, [compact, finishReveal]);
 
   // Carga inicial: conversaciones + preferencias.
   // NO se abre la última conversación: cada visita empieza en la
@@ -232,8 +255,30 @@ export function AsistenteChat({
   };
 
   const stopGeneration = () => {
+    finishReveal();
     abortRef.current?.abort();
   };
+
+  useEffect(() => {
+    if (!animFull) return;
+    // ~220 frames totales: el paso crece con la longitud para que un
+    // texto enorme no tarde eternidades y uno corto vuele.
+    const step = Math.max(2, Math.ceil(animFull.length / 220));
+    let pos = 0;
+    const tick = () => {
+      pos = Math.min(animFull.length, pos + step);
+      setAnimShown(pos);
+      if (stickBottom.current) bottomRef.current?.scrollIntoView();
+      if (pos < animFull.length) {
+        animRaf.current = requestAnimationFrame(tick);
+      } else {
+        // Un frame extra para pintar el texto completo antes del swap a Markdown
+        animRaf.current = requestAnimationFrame(() => setAnimFull(null));
+      }
+    };
+    animRaf.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(animRaf.current);
+  }, [animFull]);
 
   // La bienvenida termina de desvanecer una vez que hay mensajes
   useEffect(() => {
@@ -247,6 +292,7 @@ export function AsistenteChat({
     setMessages([]);
     setActions([]);
     setInput('');
+    finishReveal();
     if (taRef.current) taRef.current.style.height = 'auto';
     if (compact || (typeof window !== 'undefined' && window.innerWidth < 768)) {
       setSidebarOpen(false);
@@ -327,6 +373,9 @@ export function AsistenteChat({
 
     const ctrl = new AbortController();
     abortRef.current = ctrl;
+    // Cualquier animación en curso pasa a texto completo de inmediato:
+    // el nuevo turno reemplaza al anterior como "último mensaje".
+    finishReveal();
 
     startTransition(async () => {
       try {
@@ -360,6 +409,9 @@ export function AsistenteChat({
         }
         if (data.chat_id) setChatId(data.chat_id);
         if (wasEmpty) setTimeout(() => setFreshAnim(false), 1800);
+        // Animación de escritura sobre el buffer completo (el backend
+        // entrega el texto entero; no hay SSE que sincronizar).
+        if (data.reply) startReveal(data.reply);
         setMessages((m) => {
           const replyMsg = {
             role: 'assistant' as const,
@@ -956,6 +1008,15 @@ export function AsistenteChat({
             const isError =
               m.role === 'assistant' &&
               (m.text.startsWith('⚠️') || m.text.startsWith('❌') || m.text.startsWith('⏹'));
+            // ¿Este mensaje está en plena animación de escritura? Solo el
+            // último asistente puede estar revelándose; el resto muestra
+            // su Markdown final.
+            const typing =
+              isLast &&
+              m.role === 'assistant' &&
+              animFull !== null &&
+              animShown < animFull.length &&
+              m.text === animFull;
             return (
             <div key={i} className="group/msg space-y-2">
               <div
@@ -974,6 +1035,19 @@ export function AsistenteChat({
                 >
                   {m.role === 'user' ? (
                     m.text
+                  ) : typing ? (
+                    /* Mientras se revela el texto se pinta plano (nunca
+                       markdown a medias); un clic completa al instante. */
+                    <div
+                      className="whitespace-pre-wrap"
+                      onClick={finishReveal}
+                      title="Clic para mostrar completo"
+                    >
+                      {animFull.slice(0, animShown)}
+                      <span className="entrophy-type-caret" aria-hidden>
+                        ▍
+                      </span>
+                    </div>
                   ) : (
                     <div className="entrophy-md">
                       <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
