@@ -123,6 +123,8 @@ export function AsistenteChat({
   const [chatsError, setChatsError] = useState<string | null>(null);
   const [chatId, setChatId] = useState<string | null>(null);
   const pathname = usePathname();
+  // Conversación activa persistida entre recargas (localStorage).
+  const restoredChatRef = useRef(false);
   const [sidebarOpen, setSidebarOpen] = useState(!compact);
   // En la página completa la sidebar estática solo aplica en desktop (md+).
   // En pantallas pequeñas el overlay modal la taparía sobre todo el chat,
@@ -207,9 +209,8 @@ export function AsistenteChat({
     });
   }, [compact, finishReveal]);
 
-  // Carga inicial: conversaciones + preferencias.
-  // NO se abre la última conversación: cada visita empieza en la
-  // pantalla de bienvenida (chat nuevo); el historial queda en la sidebar.
+  // Carga inicial: conversaciones + preferencias + restauración del
+  // chat activo persistido (una sola vez, cuando la lista ya llegó).
   useEffect(() => {
     const t = setTimeout(() => {
       refreshChats();
@@ -225,6 +226,32 @@ export function AsistenteChat({
     }, 0);
     return () => clearTimeout(t);
   }, [refreshChats]);
+
+  // Restaura la conversación activa guardada en localStorage si
+  // sigue existiendo en la lista recién cargada (una sola vez por
+  // montaje; newChat limpia la clave explícitamente).
+  useEffect(() => {
+    if (!chatsReady || restoredChatRef.current) return;
+    restoredChatRef.current = true;
+    try {
+      const saved = localStorage.getItem(ACTIVE_CHAT_KEY);
+      if (saved && chats.some((c) => c.id === saved)) openChat(saved);
+    } catch {
+      /* almacenamiento no disponible */
+    }
+  }, [chatsReady, chats, openChat]);
+
+  // Persiste el id activo cada vez que cambia (solo escribe, nunca
+  // borra: el borrado lo hace newChat de forma explícita para no
+  // perder la clave antes de que termine la restauración).
+  useEffect(() => {
+    if (!chatId) return;
+    try {
+      localStorage.setItem(ACTIVE_CHAT_KEY, chatId);
+    } catch {
+      /* almacenamiento no disponible */
+    }
+  }, [chatId]);
 
   // Bienvenida personalizada: se resuelve UNA sola vez por montaje
   // (welcomeDone) para que ningún efecto posterior pise el saludo ya
@@ -385,6 +412,12 @@ export function AsistenteChat({
     setActions([]);
     setInput('');
     finishReveal();
+    // "Nueva conversación" desactiva la persistencia del chat activo.
+    try {
+      localStorage.removeItem(ACTIVE_CHAT_KEY);
+    } catch {
+      /* almacenamiento no disponible */
+    }
     if (taRef.current) taRef.current.style.height = 'auto';
     if (compact || (typeof window !== 'undefined' && window.innerWidth < 768)) {
       setSidebarOpen(false);
@@ -1112,28 +1145,28 @@ export function AsistenteChat({
           </button>
           <EntrophyOrb />
           <div className="min-w-0">
-            <p className="truncate font-display text-sm font-bold text-[#cfe08a]">
+            {/* Header editorial: nombre del asistente + micro-badge de
+                estado (en línea/conectando/sin conexión) y título del
+                chat truncado en una sola línea. */}
+            <p className="truncate font-display text-sm font-bold text-bone">
               {prefs?.assistant_name ?? 'Entrophy'}
             </p>
             <p className="flex items-center gap-1.5 truncate text-[11px] text-muted">
-              {/* Indicador discreto de estado de conexión */}
               <span
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                className={`shrink-0 rounded-full border px-1.5 py-px text-[9px] font-semibold uppercase tracking-wider ${
                   chatsError
-                    ? 'bg-red-400'
+                    ? 'border-red-400/40 text-red-300'
                     : chatsReady
-                      ? 'bg-emerald-400'
-                      : 'bg-amber-300'
+                      ? 'border-emerald-400/40 text-emerald-300'
+                      : 'border-amber-300/40 text-amber-300'
                 }`}
-                aria-hidden
-              />
+              >
+                {chatsError ? 'sin conexión' : chatsReady ? 'en línea' : 'conectando…'}
+              </span>
               <span className="truncate">
                 {loadingChat
                   ? 'Abriendo…'
                   : chats.find((c) => c.id === chatId)?.title ?? 'Nueva conversación'}
-              </span>
-              <span className="shrink-0 text-muted/60">
-                · {chatsError ? 'sin conexión' : chatsReady ? 'en línea' : 'conectando…'}
               </span>
             </p>
           </div>
@@ -1501,6 +1534,9 @@ const PINNED_KEY = 'entrophy-pinned-chats';
 // y últimas sugerencias mostradas (ambos en sessionStorage).
 const WELCOME_KEY = 'entrophy-welcome-idx';
 const SUGGEST_KEY = 'entrophy-suggest-last';
+// Id de la conversación activa: persiste entre recargas para
+// restaurar el hilo exacto donde se quedó el operador.
+const ACTIVE_CHAT_KEY = 'entrophy-active-chat';
 
 function loadPinned(): string[] {
   try {

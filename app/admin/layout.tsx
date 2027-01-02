@@ -64,7 +64,11 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const userRole = ROLE_LABELS[operator.role as keyof typeof ROLE_LABELS] ?? operator.role;
 
   return (
-    <div className="flex min-h-dvh overflow-x-hidden bg-space">
+    // Viewport móvil: h-dvh + overflow-hidden para que la nav
+    // inferior y el composer no queden cortados por el 100vh
+    // clásico de iOS; el contenido hace scroll interno en MainArea.
+    // En desktop vuelve al flujo normal de documento.
+    <div className="flex h-dvh overflow-hidden bg-space lg:h-auto lg:min-h-dvh lg:overflow-x-hidden">
       {/* Sidebar colapsable (rail de iconos) + margen sincronizado del
           área principal vía SidebarContext */}
       <SidebarProvider>

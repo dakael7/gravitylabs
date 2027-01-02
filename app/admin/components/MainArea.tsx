@@ -27,7 +27,7 @@ export function MainArea({ children }: { children: ReactNode }) {
 
   return (
     <main
-      className={`min-w-0 flex-1 overflow-x-hidden px-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] pt-5 transition-[margin] duration-200 ease-out sm:px-8 lg:px-10 lg:pb-12 lg:pt-8 ${margin}`}
+      className={`h-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] pt-5 transition-[margin] duration-200 ease-out sm:px-8 lg:h-auto lg:overflow-y-visible lg:px-10 lg:pb-12 lg:pt-8 ${margin}`}
     >
       <div className="mx-auto max-w-6xl min-w-0">{children}</div>
     </main>
