@@ -1,3 +1,4 @@
+import { upload as vercelBlobUpload } from '@vercel/blob/client';
 import { logClient } from '../lib/clientLog';
 
 // ============================================================
@@ -5,12 +6,14 @@ import { logClient } from '../lib/clientLog';
 // Sube desde el navegador con progreso real. El token lo genera
 // /api/blob-upload solo para operadores autenticados.
 //
-// NOTA: no usamos upload() de @vercel/blob/client porque envuelve
-// el body en un ReadableStream (fetch duplex / chunked, sin
-// Content-Length) y Vercel resetea la conexión con archivos
-// grandes. Aquí hacemos el PUT con XMLHttpRequest: Content-Length
-// real, progreso nativo y cancelación, igual que haría el SDK
-// cuando no hay soporte de streams.
+// Archivos <=8 MB: PUT único con XMLHttpRequest (Content-Length
+// real, progreso nativo y cancelación).
+//
+// Archivos >8 MB: subida multipart (MPU) vía SDK oficial
+// (@vercel/blob/client `upload` con multipart:true). El PUT único
+// es reseteado por el edge de Vercel con archivos grandes (p. ej.
+// APK de ~77 MB); el SDK divide en partes de 8 MB, las sube en
+// paralelo, reintenta cada request y consolida con `complete`.
 // ============================================================
 
 export type UploadScope = 'release' | 'icon';
@@ -34,14 +37,10 @@ const fmtBytes = formatBytes;
 const BLOB_API_URL = 'https://vercel.com/api/blob';
 const BLOB_API_VERSION = '13';
 const MAX_ATTEMPTS = 3;
-// Subida multipart (MPU): el PUT único se resetea en el edge de
-// Vercel con archivos grandes (p. ej. APK de ~77 MB). Por encima de
-// un bloque de 8 MB se usan partes de 8 MB como hace el SDK oficial
-// (partSizeInBytes = 8 * 1024 * 1024, mínimo S3 de 5 MiB por parte
-// no-final ya cubierto por el tamaño de bloque).
-const MPU_PART_SIZE = 8 * 1024 * 1024;
-const MPU_THRESHOLD = MPU_PART_SIZE;
-const MPU_MAX_PART_ATTEMPTS = 2;
+// Por encima de un bloque de 8 MB se usa MPU (igual que el umbral
+// interno del SDK: partSizeInBytes = 8 * 1024 * 1024).
+const MPU_THRESHOLD = 8 * 1024 * 1024;
+const HANDLE_UPLOAD_URL = '/api/blob-upload';
 
 // Los errores de subida se propagan a uploadJobs, que los registra
 // en debug_logs (fuente cliente:uploads) con el mensaje real.
@@ -58,20 +57,18 @@ async function sha256Hex(file: File): Promise<string> {
     .join('');
 }
 
-// Paso 1: pedir el client token a nuestro endpoint (maneja auth).
-// `multipart` debe coincidir con el modo de subida elegido: el token
-// queda limitado a la operación PUT simple o al flujo MPU.
+// Paso 1 (archivos pequeños): pedir el client token a nuestro
+// endpoint (maneja auth). El token queda limitado al pathname.
 async function requestClientToken(
   pathname: string,
   signal?: AbortSignal,
-  multipart = false,
 ): Promise<string> {
   const res = await fetch('/api/blob-upload', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       type: 'blob.generate-client-token',
-      payload: { pathname, clientPayload: null, multipart },
+      payload: { pathname, clientPayload: null, multipart: false },
     }),
     signal,
   });
@@ -95,7 +92,7 @@ interface BlobPutResult {
   contentDisposition?: string;
 }
 
-// Paso 2: PUT directo a la API de Blob con XHR (Content-Length real).
+// PUT directo a la API de Blob con XHR (Content-Length real).
 function putBlobWithXhr(args: {
   url: string;
   file: File;
@@ -153,197 +150,29 @@ function putBlobWithXhr(args: {
   });
 }
 
-// ---------------------------------------------------------------
-// SUBIDA MULTIPART (MPU) — protocolo replicado de @vercel/blob
-// createMultipartUpload → uploadPart (×N) → completeMultipartUpload.
-// Cada llamada es un POST a /mpu con cabeceras x-mpu-*; el token de
-// cliente autoriza todo el flujo. Las partes se suben en secuencia
-// (uploads admin ocasionales): el progreso se agrega por parte.
-// ---------------------------------------------------------------
-
-interface MpuContext {
-  apiUrl: string;
-  headers: Record<string, string>;
-  signal?: AbortSignal;
-}
-
-// POST genérico a /mpu con XHR (permite body Blob y progreso de
-// subida por parte). Devuelve el JSON parseado o lanza Error con
-// el detalle del servidor.
-function mpuRequest(args: {
-  ctx: MpuContext;
-  action: 'create' | 'upload' | 'complete';
-  key?: string;
-  uploadId?: string;
-  partNumber?: number;
-  body?: Blob | string | null;
-  onUpload?: (loaded: number) => void;
-}): Promise<Record<string, unknown>> {
-  const { ctx, action, key, uploadId, partNumber, body, onUpload } = args;
-  const headers: Record<string, string> = {
-    ...ctx.headers,
-    'x-mpu-action': action,
-  };
-  if (key !== undefined) headers['x-mpu-key'] = encodeURIComponent(key);
-  if (uploadId !== undefined) headers['x-mpu-upload-id'] = uploadId;
-  if (partNumber !== undefined) headers['x-mpu-part-number'] = String(partNumber);
-  // x-content-length real por request (Blob.size o bytes del JSON);
-  // el edge de Vercel lo exige en uploads con cuerpo.
-  if (body instanceof Blob) {
-    headers['x-content-length'] = String(body.size);
-  } else if (typeof body === 'string') {
-    headers['content-type'] = 'application/json';
-    headers['x-content-length'] = String(new Blob([body]).size);
-  }
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', ctx.apiUrl);
-    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
-    if (onUpload) {
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) onUpload(e.loaded);
-      };
-    }
-    xhr.onload = () => {
-      let data: Record<string, unknown> | null = null;
-      try {
-        data = JSON.parse(xhr.responseText);
-      } catch {}
-      if (xhr.status >= 200 && xhr.status < 300 && data) {
-        resolve(data);
-        return;
-      }
-      const detail =
-        (data?.error as { message?: string } | undefined)?.message ??
-        (data?.message as string | undefined) ??
-        xhr.responseText.slice(0, 300);
-      reject(new Error(`Blob MPU ${action} HTTP ${xhr.status}: ${detail}`));
-    };
-    xhr.onerror = () => reject(new Error(`Error de red en MPU ${action}`));
-    xhr.ontimeout = () => reject(new Error(`Tiempo de espera agotado en MPU ${action}`));
-    xhr.onabort = () => reject(new DOMException('The user aborted the request.', 'AbortError'));
-    if (ctx.signal) {
-      if (ctx.signal.aborted) {
-        xhr.abort();
-        return;
-      }
-      ctx.signal.addEventListener('abort', () => xhr.abort(), { once: true });
-    }
-    xhr.send(body ?? null);
-  });
-}
-
-// Sube el archivo completo por partes de 8 MB y devuelve el resultado
-// final del blob (misma forma que el PUT simple).
-async function putBlobMultipart(args: {
+// Subida grande: MPU oficial del SDK. El SDK pide el client token a
+// handleUploadUrl con multipart:true, crea la sesión, sube partes de
+// 8 MB (concurrencia 6, reintentos por request) y consolida. El
+// progreso llega como porcentaje agregado 0-100.
+async function putBlobMultipartSdk(args: {
   file: File;
   blobPathname: string;
-  clientToken: string;
-  storeId: string;
   contentType: string;
   signal?: AbortSignal;
   onProgress?: (pct: number) => void;
-  onAttempt?: (attempt: number) => void;
 }): Promise<BlobPutResult> {
-  const { file, blobPathname, clientToken, storeId, contentType, signal, onProgress, onAttempt } = args;
-  const apiUrl = `${BLOB_API_URL}/mpu?${new URLSearchParams({ pathname: blobPathname }).toString()}`;
-  const baseHeaders: Record<string, string> = {
-    authorization: `Bearer ${clientToken}`,
-    'x-vercel-blob-store-id': storeId,
-    'x-api-version': BLOB_API_VERSION,
-    'x-content-type': contentType,
-    'x-vercel-blob-access': 'public',
-  };
-  const ctx: MpuContext = { apiUrl, headers: baseHeaders, signal };
-  const reqId = () => `${storeId}:${Date.now()}:${Math.random().toString(16).slice(2)}`;
-
-  // 1) Crear la sesión de subida multipart.
-  const created = await mpuRequest({
-    ctx,
-    action: 'create',
-    body: null,
-  });
-  const key = String(created.key ?? '');
-  const uploadId = String(created.uploadId ?? '');
-  if (!key || !uploadId) throw new Error('Respuesta MPU incompleta (sin key/uploadId)');
-
-  // 2) Subir cada parte de 8 MB en secuencia con reintento por parte.
-  //    El progreso global = bytes de partes completadas + cargado de
-  //    la parte en curso.
-  const totalParts = Math.max(1, Math.ceil(file.size / MPU_PART_SIZE));
-  const parts: { partNumber: number; etag: string }[] = [];
-  let completedBytes = 0;
-  for (let partNumber = 1; partNumber <= totalParts; partNumber += 1) {
-    if (signal?.aborted) throw new DOMException('The user aborted the request.', 'AbortError');
-    const start = (partNumber - 1) * MPU_PART_SIZE;
-    const blob = file.slice(start, Math.min(start + MPU_PART_SIZE, file.size));
-    const doneBefore = completedBytes;
-    let partResult: Record<string, unknown> | null = null;
-    let lastErr: unknown;
-    for (let attempt = 1; attempt <= MPU_MAX_PART_ATTEMPTS; attempt += 1) {
-      try {
-        partResult = await mpuRequest({
-          ctx: {
-            ...ctx,
-            headers: {
-              ...ctx.headers,
-              'x-api-blob-request-id': reqId(),
-              'x-api-blob-request-attempt': String(attempt - 1),
-              'x-content-length': String(blob.size),
-            },
-          },
-          action: 'upload',
-          key,
-          uploadId,
-          partNumber,
-          body: blob,
-          onUpload: (loaded) => {
-            const pct = Math.min(100, Math.round(((doneBefore + loaded) / file.size) * 100));
-            onProgress?.(pct);
-          },
-        });
-        break;
-      } catch (err) {
-        lastErr = err;
-        if (isAbort(err) || signal?.aborted) break;
-        const msg = err instanceof Error ? err.message : String(err);
-        if (/HTTP 4\d\d/.test(msg)) break; // 4xx no mejora reintentando
-        if (attempt < MPU_MAX_PART_ATTEMPTS) {
-          onAttempt?.(attempt);
-          logClient('cliente:uploads', 'warn', `Reintento parte ${partNumber}/${totalParts}: ${msg.slice(0, 160)}`, {
-            path: blobPathname,
-            part: partNumber,
-          });
-          await new Promise((r) => setTimeout(r, 1500));
-        }
-      }
-    }
-    if (!partResult) {
-      throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
-    }
-    const etag = String(partResult.etag ?? '');
-    if (!etag) throw new Error(`Parte ${partNumber} sin etag en la respuesta`);
-    parts.push({ partNumber, etag });
-    completedBytes += blob.size;
-    onProgress?.(Math.min(100, Math.round((completedBytes / file.size) * 100)));
-  }
-
-  // 3) Completar la subida: el servidor consolida las partes.
-  const completed = await mpuRequest({
-    ctx: {
-      ...ctx,
-      headers: {
-        ...ctx.headers,
-        'x-api-blob-request-id': reqId(),
-        'x-api-blob-request-attempt': '0',
-      },
+  const { file, blobPathname, contentType, signal, onProgress } = args;
+  const result = await vercelBlobUpload(blobPathname, file, {
+    access: 'public',
+    handleUploadUrl: HANDLE_UPLOAD_URL,
+    contentType,
+    multipart: true,
+    abortSignal: signal,
+    onUploadProgress: (p) => {
+      onProgress?.(Math.min(100, Math.max(0, Math.round(p.percentage))));
     },
-    action: 'complete',
-    key,
-    uploadId,
-    body: JSON.stringify(parts),
   });
-  return completed as unknown as BlobPutResult;
+  return result as BlobPutResult;
 }
 
 export async function uploadToDescargasBucket(
@@ -367,40 +196,45 @@ export async function uploadToDescargasBucket(
       ? `icons/${opts.appId}-${Date.now()}-${safeName}`
       : `releases/${opts.appId}/${opts.platform ?? 'web'}/${Date.now()}-${safeName}`;
   const blobPathname = `descargas/${path}`;
+  const contentType = file.type || 'application/octet-stream';
 
-  // Archivos grandes (>8 MB) usan subida multipart: el PUT único es
+  // Archivos grandes (>8 MB) usan MPU del SDK: el PUT único es
   // reseteado por el edge de Vercel antes de completar la respuesta.
-  // El token se pide con multipart:true para autorizar el flujo MPU.
   const useMultipart = file.size > MPU_THRESHOLD;
-  const clientToken = await requestClientToken(blobPathname, opts.signal, useMultipart);
-  // vercel_blob_client_<storeId>_<base64(firma.payload)>
-  const storeId = clientToken.split('_')[3] ?? '';
-  const apiUrl = `${BLOB_API_URL}/?${new URLSearchParams({ pathname: blobPathname }).toString()}`;
 
-  const headers: Record<string, string> = {
-    authorization: `Bearer ${clientToken}`,
-    'x-vercel-blob-store-id': storeId,
-    'x-api-version': BLOB_API_VERSION,
-    'x-api-blob-request-id': `${storeId}:${Date.now()}:${Math.random().toString(16).slice(2)}`,
-    'x-content-length': String(file.size),
-    'x-content-type': file.type || 'application/octet-stream',
-    'x-vercel-blob-access': 'public',
-  };
+  // Token + URL solo para el PUT simple; en MPU el SDK gestiona su
+  // propio token vía handleUploadUrl.
+  let clientToken = '';
+  let storeId = '';
+  let apiUrl = '';
+  const headers: Record<string, string> = {};
+  if (!useMultipart) {
+    clientToken = await requestClientToken(blobPathname, opts.signal);
+    // vercel_blob_client_<storeId>_<base64(firma.payload)>
+    storeId = clientToken.split('_')[3] ?? '';
+    apiUrl = `${BLOB_API_URL}/?${new URLSearchParams({ pathname: blobPathname }).toString()}`;
+    Object.assign(headers, {
+      authorization: `Bearer ${clientToken}`,
+      'x-vercel-blob-store-id': storeId,
+      'x-api-version': BLOB_API_VERSION,
+      'x-api-blob-request-id': `${storeId}:${Date.now()}:${Math.random().toString(16).slice(2)}`,
+      'x-content-length': String(file.size),
+      'x-content-type': contentType,
+      'x-vercel-blob-access': 'public',
+    });
+  }
 
   let lastError: unknown;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     if (opts.signal?.aborted) break;
     try {
       const blob = useMultipart
-        ? await putBlobMultipart({
+        ? await putBlobMultipartSdk({
             file,
             blobPathname,
-            clientToken,
-            storeId,
-            contentType: file.type || 'application/octet-stream',
+            contentType,
             signal: opts.signal,
             onProgress: opts.onProgress,
-            onAttempt: opts.onAttempt,
           })
         : await putBlobWithXhr({
             url: apiUrl,
@@ -424,9 +258,13 @@ export async function uploadToDescargasBucket(
         attempt,
         error: msg.slice(0, 500),
       });
-      if (isAbort(err) || opts.signal?.aborted || attempt === MAX_ATTEMPTS) break;
+      // El SDK lanza BlobRequestAbortedError (no DOMException) al
+      // abortar; si la señal está abortada siempre es cancelación.
+      if (opts.signal?.aborted || attempt === MAX_ATTEMPTS) break;
       // Solo reintentar errores de red/5xx; un 4xx no va a mejorar.
-      // Cubre tanto "Blob HTTP 4xx" (PUT) como "Blob MPU ... HTTP 4xx".
+      // "Blob HTTP 4xx" cubre el PUT XHR; los errores del SDK (MPU)
+      // ya agotaron sus reintentos internos o son definitivos, así
+      // que el bucle externo solo añade una segunda oportunidad.
       const isHttp4xx = /HTTP 4\d\d/.test(msg);
       if (isHttp4xx) break;
       // onAttempt recibe el número de reintento (1 = primer reintento);
@@ -436,6 +274,8 @@ export async function uploadToDescargasBucket(
     }
   }
 
-  if (isAbort(lastError)) throw new DOMException('The user aborted the request.', 'AbortError');
+  if (opts.signal?.aborted || isAbort(lastError)) {
+    throw new DOMException('The user aborted the request.', 'AbortError');
+  }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
