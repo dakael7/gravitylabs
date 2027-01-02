@@ -1692,15 +1692,15 @@ body {
 .entrophy-dot:nth-child(2) { animation-delay: 0.14s; }
 .entrophy-dot:nth-child(3) { animation-delay: 0.28s; }
 
-/* Frase de estado rotativa del indicador de pensamiento */
-@keyframes entrophy-think-cycle {
-  0%   { opacity: 0; transform: translateY(5px); filter: blur(3px); }
-  18%  { opacity: 1; transform: translateY(0);    filter: blur(0); }
-  82%  { opacity: 1; transform: translateY(0);    filter: blur(0); }
-  100% { opacity: 0; transform: translateY(-5px); filter: blur(3px); }
+/* Frase de estado rotativa del indicador de pensamiento:
+   entrada suave opacity + translateY(4px) en ~150ms; el key por texto
+   en el componente la re-dispara en cada cambio de frase. */
+@keyframes entrophy-think-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 .entrophy-think-text {
-  animation: entrophy-think-cycle 0.45s ease both;
+  animation: entrophy-think-in 150ms ease-out both;
 }
 
 /* Mini-orbe del indicador: remolino más rápido mientras piensa */

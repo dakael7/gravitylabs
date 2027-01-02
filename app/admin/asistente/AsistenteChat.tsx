@@ -45,6 +45,7 @@ import {
   type EntrophyPrefs,
 } from './actions';
 import { FollowUpChips, JumpToBottom, MessageActions, PreBlock } from './chat-ui';
+import { nextThinkingPhrase, thinkingStage } from './thinking';
 
 // Entrophy · Asistente IA del panel — chat con conversaciones persistentes.
 // Acento verde oliva (#a3b545 / #cfe08a sobre el tema oscuro).
@@ -80,18 +81,8 @@ const PREFS_FALLBACK: EntrophyPrefs = {
   model_choice: 'auto',
   orchestra_strategy: 'compare',
 };
-const THINKING = [
-  'Pensando…',
-  'Cristalizando ideas…',
-  'Consultando la nebulosa de datos…',
-  'Destilando información…',
-  'Revisando registros del panel…',
-  'Conectando con Supabase…',
-  'Procesando tu solicitud…',
-  'Buscando en la cartera…',
-  'Forjando respuesta…',
-  'Casi listo…',
-];
+// Las frases del indicador "pensando" viven en ./thinking (pools
+// contextuales + barajado + cola de exclusión).
 const inputCls =
   'w-full rounded-2xl border border-space-border bg-space-deep px-3.5 py-2.5 text-sm text-bone outline-none focus:border-[#a3b545]';
 const MIN_THINK_MS = 1200;
@@ -135,7 +126,9 @@ export function AsistenteChat({
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [welcomeOut, setWelcomeOut] = useState(false);
   const [loadingChat, setLoadingChat] = useState(false);
-  const [thinkIdx, setThinkIdx] = useState(0);
+  const [thinkText, setThinkText] = useState('Procesando…');
+  // Cola de exclusión: últimos textos mostrados para no repetirlos.
+  const recentPhrases = useRef<string[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastUserText = useRef<string | null>(null);
@@ -222,15 +215,45 @@ export function AsistenteChat({
     return () => clearTimeout(t);
   }, [refreshChats]);
 
-  // Rota las frases del indicador mientras Entrophy "piensa"
+  // Rota las frases del indicador mientras Entrophy "piensa":
+  // setTimeout encadenado con intervalo aleatorio (1.5–3.2s), primera
+  // frase = etapa contextual si el tema es reconocible, y exclusión de
+  // las últimas 6 para que nunca se repita seguidamente.
   useEffect(() => {
-    if (!pending) {
-      setThinkIdx(0);
-      return;
+    if (!pending) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const userText = lastUserText.current ?? '';
+    const tone = prefs?.tone;
+
+    const pushRecent = (phrase: string) => {
+      recentPhrases.current = [...recentPhrases.current, phrase].slice(-6);
+    };
+
+    // Etapa inicial contextual (p. ej. "Consultando licencias…"):
+    // imita la fase real de consulta antes de alternar con el pool.
+    const stage = thinkingStage(userText);
+    if (stage) {
+      setThinkText(stage);
+      pushRecent(stage);
     }
-    const t = setInterval(() => setThinkIdx((i) => (i + 1) % THINKING.length), 2400);
-    return () => clearInterval(t);
-  }, [pending]);
+
+    const loop = () => {
+      if (cancelled) return;
+      const phrase = nextThinkingPhrase(userText, recentPhrases.current, tone);
+      pushRecent(phrase);
+      setThinkText(phrase);
+      timer = setTimeout(loop, 1500 + Math.random() * 1700);
+    };
+    // Sin etapa contextual la primera rotación es casi inmediata.
+    timer = setTimeout(loop, stage ? 1600 + Math.random() * 900 : 350 + Math.random() * 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // lastUserText y recentPhrases son refs (siempre frescos); prefs?.tone
+    // solo re-dispara el ciclo si cambia el tono a mitad de "pensando".
+  }, [pending, prefs?.tone]);
 
   useEffect(() => {
     // Auto-scroll solo si el usuario está pegado al fondo; si subió a
@@ -1157,8 +1180,10 @@ export function AsistenteChat({
             <div className="flex justify-start entrophy-msg-ai-in">
               <div className="entrophy-msg-ai entrophy-thinking flex items-center gap-2.5 rounded-2xl px-4 py-3">
                 <EntrophyOrb size={22} thinking />
-                <span key={thinkIdx} className="entrophy-think-text min-w-[9rem] text-xs text-muted">
-                  {THINKING[thinkIdx]}
+                {/* key por texto: cada frase nueva monta y reproduce la
+                    micro-transición de entrada/salida (~150ms) */}
+                <span key={thinkText} className="entrophy-think-text min-w-[9rem] text-xs text-muted">
+                  {thinkText}
                 </span>
                 <span className="flex items-center gap-1">
                   <i className="entrophy-dot" />
