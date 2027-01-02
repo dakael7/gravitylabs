@@ -1,4 +1,8 @@
-import { upload as vercelBlobUpload } from '@vercel/blob/client';
+import {
+  completeMultipartUpload,
+  createMultipartUpload,
+  uploadPart,
+} from '@vercel/blob/client';
 import { logClient } from '../lib/clientLog';
 
 // ============================================================
@@ -39,8 +43,8 @@ const BLOB_API_VERSION = '13';
 const MAX_ATTEMPTS = 3;
 // Por encima de un bloque de 8 MB se usa MPU (igual que el umbral
 // interno del SDK: partSizeInBytes = 8 * 1024 * 1024).
-const MPU_THRESHOLD = 8 * 1024 * 1024;
-const HANDLE_UPLOAD_URL = '/api/blob-upload';
+const MPU_PART_SIZE = 8 * 1024 * 1024;
+const MPU_THRESHOLD = MPU_PART_SIZE;
 
 // Los errores de subida se propagan a uploadJobs, que los registra
 // en debug_logs (fuente cliente:uploads) con el mensaje real.
@@ -57,18 +61,20 @@ async function sha256Hex(file: File): Promise<string> {
     .join('');
 }
 
-// Paso 1 (archivos pequeños): pedir el client token a nuestro
-// endpoint (maneja auth). El token queda limitado al pathname.
+// Paso 1: pedir el client token a nuestro endpoint (maneja auth).
+// `multipart` debe coincidir con el modo de subida elegido: el token
+// queda limitado a la operación PUT simple o al flujo MPU.
 async function requestClientToken(
   pathname: string,
   signal?: AbortSignal,
+  multipart = false,
 ): Promise<string> {
   const res = await fetch('/api/blob-upload', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       type: 'blob.generate-client-token',
-      payload: { pathname, clientPayload: null, multipart: false },
+      payload: { pathname, clientPayload: null, multipart },
     }),
     signal,
   });
@@ -150,29 +156,116 @@ function putBlobWithXhr(args: {
   });
 }
 
-// Subida grande: MPU oficial del SDK. El SDK pide el client token a
-// handleUploadUrl con multipart:true, crea la sesión, sube partes de
-// 8 MB (concurrencia 6, reintentos por request) y consolida. El
-// progreso llega como porcentaje agregado 0-100.
+// Subida grande: MPU orquestado con las primitivas oficiales del
+// SDK (createMultipartUpload → uploadPart ×N → completeMultipartUpload).
+// A diferencia de upload() monolítico, cada fase queda loggeada en
+// debug_logs y hay un watchdog que aborta si no llega progreso en
+// MPU_STALL_MS (el SDK reintenta errores de red en silencio hasta
+// ~17 min, lo que dejaba la barra clavada en 0%).
+const MPU_STALL_MS = 120_000;
+
 async function putBlobMultipartSdk(args: {
   file: File;
   blobPathname: string;
+  clientToken: string;
   contentType: string;
   signal?: AbortSignal;
   onProgress?: (pct: number) => void;
 }): Promise<BlobPutResult> {
-  const { file, blobPathname, contentType, signal, onProgress } = args;
-  const result = await vercelBlobUpload(blobPathname, file, {
-    access: 'public',
-    handleUploadUrl: HANDLE_UPLOAD_URL,
+  const { file, blobPathname, clientToken, contentType, signal, onProgress } = args;
+
+  // AbortController interno enlazado a la señal externa + watchdog:
+  // si no hay progreso (ni fase completada) en MPU_STALL_MS se
+  // aborta para que el error llegue a la UI en vez de colgar en 0%.
+  const inner = new AbortController();
+  const onOuterAbort = () => inner.abort();
+  signal?.addEventListener('abort', onOuterAbort, { once: true });
+  let lastEvent = Date.now();
+  let stalled = false;
+  const watchdog = setInterval(() => {
+    if (Date.now() - lastEvent > MPU_STALL_MS) {
+      stalled = true;
+      inner.abort();
+    }
+  }, 15_000);
+  const touch = () => {
+    lastEvent = Date.now();
+  };
+
+  const base = {
+    access: 'public' as const,
+    token: clientToken,
     contentType,
-    multipart: true,
-    abortSignal: signal,
-    onUploadProgress: (p) => {
-      onProgress?.(Math.min(100, Math.max(0, Math.round(p.percentage))));
-    },
-  });
-  return result as BlobPutResult;
+    abortSignal: inner.signal,
+  };
+
+  try {
+    // 1) Crear sesión MPU.
+    logClient('cliente:uploads', 'info', `MPU create: ${blobPathname}`);
+    touch();
+    const { key, uploadId } = await createMultipartUpload(blobPathname, base);
+    touch();
+    logClient('cliente:uploads', 'info', `MPU create OK: ${blobPathname}`, { key, uploadId });
+
+    // 2) Subir partes de 8 MB en secuencia. El progreso global
+    //    agrega bytes de partes completadas + cargado por parte.
+    const totalParts = Math.max(1, Math.ceil(file.size / MPU_PART_SIZE));
+    const parts: { partNumber: number; etag: string }[] = [];
+    const loadedPerPart = new Map<number, number>();
+    let completedBytes = 0;
+    const report = () => {
+      touch();
+      let loaded = completedBytes;
+      for (const v of loadedPerPart.values()) loaded += v;
+      onProgress?.(Math.min(100, Math.round((loaded / file.size) * 100)));
+    };
+    for (let partNumber = 1; partNumber <= totalParts; partNumber += 1) {
+      if (inner.signal.aborted) break;
+      const start = (partNumber - 1) * MPU_PART_SIZE;
+      const blob = file.slice(start, Math.min(start + MPU_PART_SIZE, file.size));
+      const res = await uploadPart(blobPathname, blob, {
+        ...base,
+        uploadId,
+        key,
+        partNumber,
+        onUploadProgress: (p) => {
+          loadedPerPart.set(partNumber, p.loaded);
+          report();
+        },
+      });
+      parts.push({ partNumber, etag: res.etag });
+      completedBytes += blob.size;
+      loadedPerPart.delete(partNumber);
+      report();
+      logClient('cliente:uploads', 'info', `MPU parte ${partNumber}/${totalParts} OK`, {
+        path: blobPathname,
+        part: partNumber,
+      });
+    }
+    if (inner.signal.aborted) throw new Error('Subida MPU abortada');
+
+    // 3) Completar: el servidor consolida las partes en el blob.
+    touch();
+    logClient('cliente:uploads', 'info', `MPU complete: ${blobPathname}`, { parts: parts.length });
+    const result = await completeMultipartUpload(blobPathname, parts, {
+      ...base,
+      uploadId,
+      key,
+    });
+    touch();
+    logClient('cliente:uploads', 'info', `MPU complete OK: ${blobPathname}`, { url: result.url });
+    return result;
+  } catch (err) {
+    if (stalled) {
+      throw new Error(
+        'Subida MPU detenida: sin progreso durante 120 s (posible bloqueo de red o del edge de Vercel)',
+      );
+    }
+    throw err;
+  } finally {
+    clearInterval(watchdog);
+    signal?.removeEventListener('abort', onOuterAbort);
+  }
 }
 
 export async function uploadToDescargasBucket(
@@ -202,16 +295,15 @@ export async function uploadToDescargasBucket(
   // reseteado por el edge de Vercel antes de completar la respuesta.
   const useMultipart = file.size > MPU_THRESHOLD;
 
-  // Token + URL solo para el PUT simple; en MPU el SDK gestiona su
-  // propio token vía handleUploadUrl.
-  let clientToken = '';
-  let storeId = '';
+  // Token para ambos flujos: PUT simple y MPU (las primitivas del
+  // SDK reciben el client token directamente). `multipart` debe
+  // coincidir con el modo elegido para que el token autorice MPU.
+  const clientToken = await requestClientToken(blobPathname, opts.signal, useMultipart);
+  // vercel_blob_client_<storeId>_<base64(firma.payload)>
+  const storeId = clientToken.split('_')[3] ?? '';
   let apiUrl = '';
   const headers: Record<string, string> = {};
   if (!useMultipart) {
-    clientToken = await requestClientToken(blobPathname, opts.signal);
-    // vercel_blob_client_<storeId>_<base64(firma.payload)>
-    storeId = clientToken.split('_')[3] ?? '';
     apiUrl = `${BLOB_API_URL}/?${new URLSearchParams({ pathname: blobPathname }).toString()}`;
     Object.assign(headers, {
       authorization: `Bearer ${clientToken}`,
@@ -232,6 +324,7 @@ export async function uploadToDescargasBucket(
         ? await putBlobMultipartSdk({
             file,
             blobPathname,
+            clientToken,
             contentType,
             signal: opts.signal,
             onProgress: opts.onProgress,
