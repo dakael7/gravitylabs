@@ -19,17 +19,25 @@ export function dayPartOf(hour: number): DayPart {
 // Combinaciones sobrias título + subtítulo. Placeholders:
 // {name} primer nombre del operador, {saludo} saludo por franja
 // horaria, {part} "esta mañana/tarde/noche", {role} rol legible.
+// Banco amplio de saludos: estructuras distintas (directos,
+// operativos, de turno, de cierre) y sin abusar de "copiloto".
+// Placeholders: {name}, {saludo}, {part}, {role}.
 const COMBOS: { t: string; s: string }[] = [
-  { t: '¿Qué revisamos hoy, {name}?', s: 'Tu copiloto operativo en Gravity Labs.' },
-  { t: 'Listo para operar en Gravity Labs.', s: 'Panel, licencias, cobranza y descargas en un solo hilo.' },
-  { t: 'Entrophy en línea · ¿Por dónde empezamos?', s: 'Pregúntame por el panel o pídeme un reporte.' },
-  { t: '{saludo}, {name}.', s: 'Gravity Labs a tu lado — licencias, ventas y sistema.' },
-  { t: '¿En qué te ayudo, {name}?', s: 'Puedo consultar el panel, el catálogo y los reportes.' },
-  { t: 'Operación del día, {part}.', s: 'Licencias, cobranza, descargas y diagnóstico a un mensaje.' },
-  { t: 'Seguimos, {name}.', s: 'Tu copiloto en Gravity Labs está atento.' },
-  { t: 'Panel Gravity Labs en línea.', s: '{saludo}, {name} — ¿revisamos métricas o catálogo?' },
-  { t: '{saludo}, {name}.', s: 'Soy Entrophy, tu copiloto operativo en Gravity Labs.' },
-  { t: '¿Qué necesita Gravity Labs {part}?', s: 'Licencias, ventas, descargas o diagnóstico — tú mandas.' },
+  { t: '¿Qué revisamos hoy, {name}?', s: 'Panel, licencias, cobranza y descargas a un mensaje.' },
+  { t: 'Listo para operar.', s: 'Gravity Labs en línea — dime por dónde empezar.' },
+  { t: 'Entrophy en línea.', s: '¿Por dónde empezamos, {name}?' },
+  { t: '{saludo}, {name}.', s: 'El panel está contigo — licencias, ventas y sistema.' },
+  { t: 'Operación del día, {part}.', s: 'Todo el negocio en una conversación.' },
+  { t: '¿En qué te ayudo, {name}?', s: 'Consultas al panel, reportes y catálogo público.' },
+  { t: 'Tu turno, {name}.', s: 'Licencias, cobranza, reportes o diagnóstico.' },
+  { t: '{saludo}.', s: 'Soy Entrophy, tu asistente dentro de Gravity Labs.' },
+  { t: '¿Qué necesita Gravity Labs {part}?', s: 'Ventas, licencias, descargas o salud del sistema.' },
+  { t: 'Métricas, licencias y catálogo.', s: '{saludo}, {name} — pregúntame lo que necesites.' },
+  { t: '¿Reportes o diagnóstico, {name}?', s: 'Puedo generar exportes o revisar los logs.' },
+  { t: 'Seguimos, {name}.', s: 'Cada respuesta sale de los datos reales del panel.' },
+  { t: 'Bienvenido de nuevo, {name}.', s: 'Tu espacio de trabajo en Gravity Labs te espera.' },
+  { t: '¿Licencias, cobranza o catálogo?', s: 'Dime el tema y profundizo.' },
+  { t: 'Casi al cierre, {name}.', s: 'Revisa lo pendiente antes de terminar el día.' },
 ];
 
 const SALUDO: Record<DayPart, string> = {

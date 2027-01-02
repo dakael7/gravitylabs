@@ -216,25 +216,6 @@ export function AsistenteChat({
       entrophyGetPrefs().then((r) => {
         if (r.ok) setPrefs(r.data);
       });
-      // Operador actual + bienvenida personalizada (una sola vez por
-      // montaje; sessionStorage evita repetir saludo ni sugerencias).
-      entrophyGetMe().then((r) => {
-        const me = r.ok ? r.data : { name: '', roleLabel: '' };
-        const dp = dayPartOf(new Date().getHours());
-        try {
-          const lastIdx = Number(sessionStorage.getItem(WELCOME_KEY) ?? -1);
-          const w = pickWelcome(me.name, me.roleLabel, dp, lastIdx);
-          sessionStorage.setItem(WELCOME_KEY, String(w.index));
-          setWelcome(w.text);
-          const lastSug = JSON.parse(sessionStorage.getItem(SUGGEST_KEY) ?? '[]') as string[];
-          const picks = pickSuggestions(sectionCategory(pathname), new Set(lastSug));
-          sessionStorage.setItem(SUGGEST_KEY, JSON.stringify(picks));
-          setSuggestions(picks);
-        } catch {
-          setWelcome(pickWelcome(me.name, me.roleLabel, dp, -1).text);
-          setSuggestions(pickSuggestions(sectionCategory(pathname), new Set()));
-        }
-      });
       fetch('/api/asistente/models')
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
@@ -243,7 +224,43 @@ export function AsistenteChat({
         .catch(() => {});
     }, 0);
     return () => clearTimeout(t);
-  }, [refreshChats, pathname]);
+  }, [refreshChats]);
+
+  // Bienvenida personalizada: se resuelve UNA sola vez por montaje
+  // (welcomeDone) para que ningún efecto posterior pise el saludo ya
+  // elegido; sessionStorage evita repetir la última combinación.
+  // Mientras tanto el bloque muestra un skeleton limpio (sin flash del
+  // texto por defecto). pathname se lee vía ref: la sección que
+  // contextualiza las sugerencias es la del momento de apertura.
+  const welcomeDone = useRef(false);
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+  useEffect(() => {
+    if (welcomeDone.current) return;
+    welcomeDone.current = true;
+    let alive = true;
+    entrophyGetMe().then((r) => {
+      if (!alive) return;
+      const me = r.ok ? r.data : { name: '', roleLabel: '' };
+      const dp = dayPartOf(new Date().getHours());
+      try {
+        const lastIdx = Number(sessionStorage.getItem(WELCOME_KEY) ?? -1);
+        const w = pickWelcome(me.name, me.roleLabel, dp, lastIdx);
+        sessionStorage.setItem(WELCOME_KEY, String(w.index));
+        setWelcome(w.text);
+        const lastSug = JSON.parse(sessionStorage.getItem(SUGGEST_KEY) ?? '[]') as string[];
+        const picks = pickSuggestions(sectionCategory(pathnameRef.current), new Set(lastSug));
+        sessionStorage.setItem(SUGGEST_KEY, JSON.stringify(picks));
+        setSuggestions(picks);
+      } catch {
+        setWelcome(pickWelcome(me.name, me.roleLabel, dp, -1).text);
+        setSuggestions(pickSuggestions(sectionCategory(pathnameRef.current), new Set()));
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Rota las frases del indicador mientras Entrophy "piensa":
   // setTimeout encadenado con intervalo aleatorio (1.5–3.2s), primera
@@ -1071,15 +1088,29 @@ export function AsistenteChat({
                 <div className="entrophy-rise">
                   <EntrophyOrb size={64} />
                 </div>
+                {/* Mientras se resuelve la bienvenida (operador +
+                    franja horaria) se muestra un skeleton limpio —
+                    nunca el texto por defecto que luego "parpadea". */}
+                {!welcome ? (
+                  <div className="flex w-full flex-col items-center gap-4">
+                    <div className="entrophy-shimmer h-8 w-64 rounded-lg" />
+                    <div className="entrophy-shimmer h-4 w-52 rounded-lg" />
+                    <div className="flex gap-2">
+                      {[0, 1, 2, 3].map((i) => (
+                        <div key={i} className="entrophy-shimmer h-8 w-28 rounded-full" />
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <>
                 {/* Saludo personalizado (nombre + franja horaria) con
-                    micro-entrada de 180ms; fallback estático mientras
-                    carga el operador. */}
+                    micro-entrada de 180ms; ya resuelto, sin flash. */}
                 <div className="entrophy-welcome-in text-center">
                   <p className="font-display text-2xl font-bold text-bone">
-                    {welcome?.title ?? `Hola, soy ${prefs?.assistant_name ?? 'Entrophy'}`}
+                    {welcome.title}
                   </p>
                   <p className="mt-1 text-sm text-muted">
-                    {welcome?.subtitle ?? 'Tu copiloto en Gravity Labs.'}
+                    {welcome.subtitle}
                   </p>
                 </div>
                 <div className="entrophy-welcome-in flex flex-wrap items-center justify-center gap-2" style={{ animationDelay: '80ms' }}>
@@ -1105,6 +1136,8 @@ export function AsistenteChat({
                     <Shuffle size={13} />
                   </button>
                 </div>
+                  </>
+                )}
                 {composer}
               </div>
               </div>
