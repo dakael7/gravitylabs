@@ -134,7 +134,6 @@ export function AsistenteChat({
   const [prefs, setPrefs] = useState<EntrophyPrefs | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [welcomeOut, setWelcomeOut] = useState(false);
-  const [freshAnim, setFreshAnim] = useState(false);
   const [loadingChat, setLoadingChat] = useState(false);
   const [thinkIdx, setThinkIdx] = useState(0);
   const [models, setModels] = useState<ModelInfo[]>([]);
@@ -261,14 +260,37 @@ export function AsistenteChat({
 
   useEffect(() => {
     if (!animFull) return;
-    // ~220 frames totales: el paso crece con la longitud para que un
-    // texto enorme no tarde eternidades y uno corto vuele.
-    const step = Math.max(2, Math.ceil(animFull.length / 220));
+    // Motor de revelado por deltaMs real (no intervalo fijo): cada frame
+    // gasta un presupuesto de "caracteres" proporcional al tiempo real
+    // transcurrido, así la velocidad se mantiene aunque el frame caiga.
+    // La velocidad base se adapta a la longitud (~2.5s para textos
+    // largos, respuestas cortas casi instantáneas).
+    const rate = Math.min(2600, Math.max(1000, animFull.length / 2.5));
+    // Signos que cuestan más presupuesto → micro-pausas naturales de
+    // "escritura" al final de frases, listas y saltos de línea.
+    const PAUSE = new Set(['\n', '.', ',', ';', ':', '!', '?', '—', ')']);
     let pos = 0;
-    const tick = () => {
-      pos = Math.min(animFull.length, pos + step);
+    let last = performance.now();
+    let lastScroll = 0;
+    const tick = (now: number) => {
+      const dt = Math.min(now - last, 64); // cap: pestañas en 2º plano no "vuelan"
+      last = now;
+      let budget = (dt / 1000) * rate;
+      // Avanza hasta agotar el presupuesto; cada char cuesta 1 y la
+      // puntuación ~9. Un solo setState por frame = lote temporal.
+      while (pos < animFull.length && budget > 0) {
+        const cost = PAUSE.has(animFull[pos]) ? 9 : 1;
+        if (budget < cost && pos > 0) break;
+        budget -= cost;
+        pos++;
+      }
       setAnimShown(pos);
-      if (stickBottom.current) bottomRef.current?.scrollIntoView();
+      // Scroll instantáneo y throttled (~80ms): solo si el usuario sigue
+      // pegado al fondo; si subió a leer, su posición no se toca.
+      if (stickBottom.current && now - lastScroll > 80) {
+        lastScroll = now;
+        bottomRef.current?.scrollIntoView();
+      }
       if (pos < animFull.length) {
         animRaf.current = requestAnimationFrame(tick);
       } else {
@@ -345,7 +367,6 @@ export function AsistenteChat({
     const wasEmpty = !regenerate && messages.length === 0 && !loadingChat;
     if (wasEmpty) {
       setWelcomeOut(true);
-      setFreshAnim(true);
     }
     const startedAt = Date.now();
     // Texto "visible" vs "enviado": los chips de contexto y los nombres
@@ -408,7 +429,6 @@ export function AsistenteChat({
           throw new Error(`${data.error ?? 'Error del asistente'}${detail}`);
         }
         if (data.chat_id) setChatId(data.chat_id);
-        if (wasEmpty) setTimeout(() => setFreshAnim(false), 1800);
         // Animación de escritura sobre el buffer completo (el backend
         // entrega el texto entero; no hay SSE que sincronizar).
         if (data.reply) startReveal(data.reply);
@@ -1017,6 +1037,16 @@ export function AsistenteChat({
               animFull !== null &&
               animShown < animFull.length &&
               m.text === animFull;
+            // El texto revelado se parte en trozos fijos (~18 chars):
+            // cada trozo monta una vez con animación fade+blur, lo que
+            // da "micro-vida" al borde sin re-animar todo el mensaje.
+            const typingChunks: string[] = [];
+            if (typing) {
+              const shown = animFull.slice(0, animShown);
+              for (let k = 0; k < shown.length; k += 18) {
+                typingChunks.push(shown.slice(k, k + 18));
+              }
+            }
             return (
             <div key={i} className="group/msg space-y-2">
               <div
@@ -1025,12 +1055,8 @@ export function AsistenteChat({
                 <div
                   className={`text-sm leading-relaxed ${
                     m.role === 'user'
-                      ? `max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-indigo-primary/20 px-4 py-2.5 text-bone ${
-                          i === 0 && freshAnim ? 'entrophy-extend-right' : ''
-                        }`
-                      : `entrophy-msg-ai w-full rounded-2xl px-4 py-3 text-bone ${
-                          i === 1 && freshAnim ? 'entrophy-extend-left' : ''
-                        }`
+                      ? 'max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-indigo-primary/20 px-4 py-2.5 text-bone'
+                      : 'entrophy-msg-ai w-full rounded-2xl px-4 py-3 text-bone transition-[box-shadow,border-color] duration-200'
                   }`}
                 >
                   {m.role === 'user' ? (
@@ -1043,7 +1069,11 @@ export function AsistenteChat({
                       onClick={finishReveal}
                       title="Clic para mostrar completo"
                     >
-                      {animFull.slice(0, animShown)}
+                      {typingChunks.map((c, ci) => (
+                        <span key={ci} className="entrophy-fade-chunk">
+                          {c}
+                        </span>
+                      ))}
                       <span className="entrophy-type-caret" aria-hidden>
                         ▍
                       </span>
@@ -1157,7 +1187,13 @@ export function AsistenteChat({
               <CriticalCard key={`pend-${i}`} action={a} onConfirm={(code) => confirmAction(i, code)} />
             ),
           )}
-          <div ref={bottomRef} />
+          {/* Ancla de scroll: overflow-anchor auto solo cuando el usuario
+              está pegado al fondo (showJump=false); si subió a leer se
+              desactiva para que el browser no pelee su posición. */}
+          <div
+            ref={bottomRef}
+            style={{ overflowAnchor: showJump ? 'none' : 'auto' }}
+          />
           </div>
           {/* Salto al final cuando el usuario sube a leer */}
           <JumpToBottom visible={showJump} onClick={jumpToBottom} />
