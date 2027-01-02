@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { LogOut, Moon, PanelLeftClose, PanelLeftOpen, Sun } from 'lucide-react';
-import BrandLogo from '@/app/components/BrandLogo';
 import { createClient } from '@/app/lib/supabase/client';
 import { LogoutButton } from './LogoutButton';
 import { ThemeToggle } from './ThemeToggle';
@@ -100,50 +99,43 @@ export function AdminSidebar({
     <>
       {railTip}
       <aside
-        className={`fixed inset-y-0 left-0 z-20 flex flex-col border-r border-space-border bg-space-deep/80 backdrop-blur-xl transition-[width] duration-200 ease-out max-lg:hidden ${
+        className={`fixed inset-y-0 left-0 z-20 flex flex-col border-r border-space-border bg-space-deep/80 backdrop-blur-xl transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] max-lg:hidden ${
           collapsed ? 'w-[68px]' : 'w-60'
         }`}
       >
-        {/* Cabecera: marca + botón de colapsar/expandir */}
+        {/* Cabecera: altura fija h-14 en ambos modos (sin saltos
+            verticales). Expandido = marca + botón a la derecha;
+            colapsado = solo el botón de expandir, centrado. */}
         <div
-          className={`border-b border-space-border ${
-            collapsed ? 'flex flex-col items-center gap-2 px-2 py-4' : 'flex items-start justify-between px-5 py-5'
+          className={`flex h-14 items-center border-b border-space-border ${
+            collapsed ? 'justify-center' : 'justify-between px-5'
           }`}
         >
-          {collapsed ? (
-            <>
-              <BrandLogo size={36} />
-              <button
-                type="button"
-                onClick={toggle}
-                aria-label="Expandir menú"
-                title="Expandir menú"
-                className="rounded-lg p-1.5 text-muted transition-colors hover:bg-white/5 hover:text-bone"
-              >
-                <PanelLeftOpen size={16} />
-              </button>
-            </>
-          ) : (
-            <>
-              <div className="min-w-0">
-                <p className="overline">Gravity Labs</p>
-                <p className="font-display text-lg font-bold text-bone">Panel Gravity Labs</p>
-              </div>
-              <button
-                type="button"
-                onClick={toggle}
-                aria-label="Colapsar menú"
-                title="Colapsar menú"
-                className="rounded-lg p-1.5 text-muted transition-colors hover:bg-white/5 hover:text-bone"
-              >
-                <PanelLeftClose size={16} />
-              </button>
-            </>
+          {!collapsed && (
+            <div className="min-w-0">
+              <p className="overline whitespace-nowrap">Gravity Labs</p>
+              <p className="font-display whitespace-nowrap text-lg font-bold text-bone">
+                Panel Gravity Labs
+              </p>
+            </div>
           )}
+          <button
+            type="button"
+            onClick={toggle}
+            aria-label={collapsed ? 'Expandir menú' : 'Colapsar menú'}
+            title={collapsed ? 'Expandir menú' : 'Colapsar menú'}
+            className="rounded-lg p-1.5 text-muted transition-colors hover:bg-white/5 hover:text-bone"
+          >
+            {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
         </div>
 
-        {/* Módulos: expandido = icono + etiqueta; rail = solo icono
-            centrado con tooltip flotante al hover/focus. */}
+        {/* Módulos: markup único en ambos modos — la alineación
+            izquierda es fija (px-3 + slot de icono de 18px) y las
+            etiquetas se funden con opacity/transform en vez de
+            desmontarse, sincronizadas con el transition-[width]
+            del <aside> (200ms). En rail el icono queda centrado en
+            los 68px y la etiqueta muestra tooltip flotante. */}
         <nav className="flex-1 space-y-1 overflow-y-auto p-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {items.map(({ href, label, iconName }) => {
             const Icon = ICONS[iconName] ?? ICONS.LayoutDashboard;
@@ -161,30 +153,37 @@ export function AdminSidebar({
                 key={href}
                 href={href}
                 aria-label={collapsed ? label : undefined}
-                className={
-                  collapsed
-                    ? `mx-auto flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
-                        active
-                          ? 'bg-[#a3b545]/15 text-[#cfe08a]'
-                          : 'text-muted hover:bg-white/5 hover:text-bone'
-                      }`
-                    : `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-colors ${
-                        active
-                          ? 'bg-[#a3b545]/12 font-medium text-[#cfe08a]'
-                          : 'text-muted hover:bg-white/5 hover:text-bone'
-                      }`
-                }
+                className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-colors ${
+                  active
+                    ? 'bg-[#a3b545]/12 font-medium text-[#cfe08a]'
+                    : 'text-muted hover:bg-white/5 hover:text-bone'
+                }`}
                 {...tipProps}
               >
-                <Icon size={collapsed ? 18 : 18} strokeWidth={active ? 2 : 1.8} />
-                {!collapsed && <span className="truncate">{label}</span>}
+                {/* Slot de icono de ancho fijo: nunca se desplaza
+                    durante la transición de colapso. */}
+                <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center">
+                  <Icon size={18} strokeWidth={active ? 2 : 1.8} />
+                </span>
+                <span
+                  className={`whitespace-nowrap overflow-hidden transition-[opacity,transform,max-width] duration-150 ease-out ${
+                    collapsed
+                      ? 'pointer-events-none max-w-0 -translate-x-1 opacity-0'
+                      : 'max-w-[11rem] translate-x-0 opacity-100'
+                  }`}
+                >
+                  {label}
+                </span>
               </Link>
             );
           })}
         </nav>
 
-        {/* Footer de usuario */}
-        <div className="border-t border-space-border p-4">
+        {/* Footer de usuario: en rail los controles (avatar DS,
+            tema, logout) son h-10 w-10 centrados — el items-center
+            los mantiene en el eje de 34px durante toda la
+            transición de ancho sin rebotes. */}
+        <div className="overflow-hidden border-t border-space-border p-4">
           {collapsed ? (
             <div className="flex flex-col items-center gap-2">
               {/* Avatar con iniciales + tooltip "Nombre · Rol" */}
@@ -228,8 +227,10 @@ export function AdminSidebar({
             </div>
           ) : (
             <>
-              <p className="truncate text-sm font-medium text-bone">{userName}</p>
-              <p className="text-xs text-muted">{userRole}</p>
+              {/* whitespace-nowrap + overflow-hidden: el texto nunca
+                  salta de línea mientras el ancho del aside anima. */}
+              <p className="truncate whitespace-nowrap text-sm font-medium text-bone">{userName}</p>
+              <p className="whitespace-nowrap text-xs text-muted">{userRole}</p>
               <div className="mt-2 flex items-center gap-1">
                 <ThemeToggle />
                 <LogoutButton />
