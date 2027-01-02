@@ -2,6 +2,7 @@
 
 import { createClient } from '@/app/lib/supabase/server';
 import { revalidatePath } from 'next/cache';
+import { ROLE_LABELS, type OperatorRole } from '../lib';
 
 // Conversaciones con Entrophy — privadas por operador (RLS).
 
@@ -162,6 +163,29 @@ const PREFS_DEFAULT: EntrophyPrefs = {
 };
 
 const ORCHESTRA_STRATEGIES = ['compare', 'synthesize', 'refine', 'sections', 'split'] as const;
+
+// Nombre y rol del operador para personalizar la bienvenida del chat.
+export async function entrophyGetMe(): Promise<Result<{ name: string; roleLabel: string }>> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: 'No autenticado' };
+    const { data: op } = await supabase
+      .from('operators')
+      .select('full_name, email, role')
+      .eq('id', user.id)
+      .maybeSingle();
+    const full = op?.full_name?.trim() ?? '';
+    // Primer nombre para el saludo; fallback al prefijo del email.
+    const name = full ? full.split(/\s+/)[0] : (op?.email?.split('@')[0] ?? '');
+    const role = (op?.role ?? '') as OperatorRole;
+    return ok({ name, roleLabel: ROLE_LABELS[role] ?? op?.role ?? '' });
+  } catch (e) {
+    return fail(e);
+  }
+}
 
 export async function entrophyGetPrefs(): Promise<Result<EntrophyPrefs>> {
   try {

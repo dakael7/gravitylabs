@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from 'react';
+import { usePathname } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -23,6 +24,7 @@ import {
   Send,
   Settings,
   ShieldCheck,
+  Shuffle,
   Sparkles,
   Split,
   Square,
@@ -35,6 +37,7 @@ import {
 import {
   entrophyDeleteChat,
   entrophyGetChat,
+  entrophyGetMe,
   entrophyGetPrefs,
   entrophyListChats,
   entrophyRenameChat,
@@ -46,6 +49,13 @@ import {
 } from './actions';
 import { FollowUpChips, JumpToBottom, MessageActions, PreBlock } from './chat-ui';
 import { nextThinkingPhrase, thinkingStage } from './thinking';
+import {
+  dayPartOf,
+  pickSuggestions,
+  pickWelcome,
+  sectionCategory,
+  type WelcomeText,
+} from './welcome';
 
 // Entrophy · Asistente IA del panel — chat con conversaciones persistentes.
 // Acento verde oliva (#a3b545 / #cfe08a sobre el tema oscuro).
@@ -112,6 +122,7 @@ export function AsistenteChat({
   const [chatsReady, setChatsReady] = useState(false);
   const [chatsError, setChatsError] = useState<string | null>(null);
   const [chatId, setChatId] = useState<string | null>(null);
+  const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(!compact);
   // En la página completa la sidebar estática solo aplica en desktop (md+).
   // En pantallas pequeñas el overlay modal la taparía sobre todo el chat,
@@ -205,6 +216,25 @@ export function AsistenteChat({
       entrophyGetPrefs().then((r) => {
         if (r.ok) setPrefs(r.data);
       });
+      // Operador actual + bienvenida personalizada (una sola vez por
+      // montaje; sessionStorage evita repetir saludo ni sugerencias).
+      entrophyGetMe().then((r) => {
+        const me = r.ok ? r.data : { name: '', roleLabel: '' };
+        const dp = dayPartOf(new Date().getHours());
+        try {
+          const lastIdx = Number(sessionStorage.getItem(WELCOME_KEY) ?? -1);
+          const w = pickWelcome(me.name, me.roleLabel, dp, lastIdx);
+          sessionStorage.setItem(WELCOME_KEY, String(w.index));
+          setWelcome(w.text);
+          const lastSug = JSON.parse(sessionStorage.getItem(SUGGEST_KEY) ?? '[]') as string[];
+          const picks = pickSuggestions(sectionCategory(pathname), new Set(lastSug));
+          sessionStorage.setItem(SUGGEST_KEY, JSON.stringify(picks));
+          setSuggestions(picks);
+        } catch {
+          setWelcome(pickWelcome(me.name, me.roleLabel, dp, -1).text);
+          setSuggestions(pickSuggestions(sectionCategory(pathname), new Set()));
+        }
+      });
       fetch('/api/asistente/models')
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
@@ -213,7 +243,7 @@ export function AsistenteChat({
         .catch(() => {});
     }, 0);
     return () => clearTimeout(t);
-  }, [refreshChats]);
+  }, [refreshChats, pathname]);
 
   // Rota las frases del indicador mientras Entrophy "piensa":
   // setTimeout encadenado con intervalo aleatorio (1.5–3.2s), primera
@@ -541,12 +571,25 @@ export function AsistenteChat({
     });
   }
 
-  const suggestions = [
-    '¿Cómo va el panel hoy?',
-    '¿Qué licencias vencen pronto?',
-    'Muéstrame la cobranza pendiente',
-    '¿Qué recuerdas de mí?',
-  ];
+  // Bienvenida personalizada: nombre/rol del operador + franja horaria,
+  // y 4 sugerencias contextuales según la sección del panel donde se
+  // abrió el chat. Se calculan una vez al montar (sessionStorage evita
+  // repetir la última combinación de saludo y sugerencias).
+  const [welcome, setWelcome] = useState<WelcomeText | null>(null);
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+
+  const remixSuggestions = useCallback(() => {
+    try {
+      const last = JSON.parse(sessionStorage.getItem(SUGGEST_KEY) ?? '[]') as string[];
+      // Excluye las ya vistas en la sesión Y las visibles ahora, para
+      // que "Mezclar" realmente cambie el set.
+      const picks = pickSuggestions(sectionCategory(pathname), new Set([...last, ...suggestions]));
+      sessionStorage.setItem(SUGGEST_KEY, JSON.stringify(picks));
+      setSuggestions(picks);
+    } catch {
+      /* sessionStorage no disponible */
+    }
+  }, [pathname, suggestions]);
 
   const showEmpty = !loadingChat && messages.length === 0;
   // Evita duplicados visuales: dos turnos de usuario consecutivos con
@@ -669,6 +712,9 @@ export function AsistenteChat({
         </div>
       )}
 
+      {/* Eje vertical único: items-center en 1 línea (min-h 56px),
+          items-end solo cuando el textarea crece a varias líneas.
+          group/field permite mostrar el badge "/ comandos" al foco. */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -676,8 +722,8 @@ export function AsistenteChat({
         }}
         className={
           showEmpty
-            ? `entrophy-composer entrophy-composer-pill relative z-10 flex w-full ${isMultiline ? 'items-end' : 'items-center'} gap-2.5 rounded-3xl border border-[#a3b545]/25 bg-black/40 px-3 py-2 backdrop-blur-md`
-            : `entrophy-composer entrophy-composer-pill relative z-[1] mx-3 mb-3 mt-auto flex w-[calc(100%-1.5rem)] ${isMultiline ? 'items-end' : 'items-center'} gap-2.5 self-center rounded-3xl border border-[#a3b545]/15 bg-black/40 px-3 py-2 backdrop-blur-md`
+            ? `entrophy-composer entrophy-composer-pill group/field relative z-10 flex min-h-[56px] w-full ${isMultiline ? 'items-end' : 'items-center'} gap-3 rounded-3xl border border-[#a3b545]/25 bg-black/40 px-4 py-2 backdrop-blur-md`
+            : `entrophy-composer entrophy-composer-pill group/field relative z-[1] mx-3 mb-3 mt-auto flex min-h-[56px] w-[calc(100%-1.5rem)] ${isMultiline ? 'items-end' : 'items-center'} gap-3 self-center rounded-3xl border border-[#a3b545]/15 bg-black/40 px-4 py-2 backdrop-blur-md`
         }
       >
         {/* Adjuntar (stub): el backend aún no procesa binarios; el nombre
@@ -687,9 +733,9 @@ export function AsistenteChat({
           onClick={() => fileRef.current?.click()}
           title="Adjuntar archivo (el contenido se referencia por nombre)"
           aria-label="Adjuntar archivo"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-white/10 hover:text-bone focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545]"
+          className="flex h-8 w-8 shrink-0 items-center justify-center self-center rounded-xl text-muted transition-colors hover:bg-white/10 hover:text-bone focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545]"
         >
-          <Paperclip size={16} />
+          <Paperclip size={15} />
         </button>
         <input
           ref={fileRef}
@@ -714,7 +760,7 @@ export function AsistenteChat({
           title="Chips de contexto"
           aria-label="Alternar chips de contexto"
           aria-pressed={showCtxPresets}
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545] ${
+          className={`flex h-8 w-8 shrink-0 items-center justify-center self-center rounded-xl transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545] ${
             ctxChips.length > 0 || showCtxPresets
               ? 'bg-[#a3b545]/15 text-[#cfe08a]'
               : 'text-muted hover:bg-white/10 hover:text-bone'
@@ -722,12 +768,13 @@ export function AsistenteChat({
         >
           <Tag size={16} />
         </button>
-        <div className="group/field relative min-w-0 flex-1">
-          {/* Una sola línea: py-1.5 + leading-6 ≈ 36px de alto, igual
-              que los botones h-9, así todo comparte el eje vertical.
-              my-0 evita márgenes que desalineen el placeholder.
-              Clases explícitas (sin inputCls): evita que px/py de la
-              clase compartida pisen el alto exacto de 36px. */}
+        <div className="relative min-w-0 flex-1">
+          {/* Una sola línea: h-6/leading-6 = 24px de alto de texto,
+              alineado al centro del eje único del composer. py-0 evita
+              padding vertical que desplace placeholder/caret.
+              autoGrow (scrollHeight) solo lo hace crecer si hay salto
+              de línea; clases explícitas sin inputCls para alto fijo.
+              overflow-y-hidden: nunca scrollbar interno. */}
           <textarea
             ref={taRef}
             value={input}
@@ -754,12 +801,8 @@ export function AsistenteChat({
             placeholder="Pregúntale a Entrophy…"
             rows={1}
             maxLength={8000}
-            className="my-0 w-full resize-none overflow-hidden border-0 bg-transparent px-2 py-1.5 text-sm leading-6 text-bone outline-none focus:border-0"
+            className="my-auto h-6 min-h-[24px] w-full resize-none overflow-y-hidden border-0 bg-transparent px-2 py-0 text-sm leading-6 text-bone outline-none focus:border-0"
           />
-          {/* Badge sutil del atajo "/" — aparece solo con el foco */}
-          <span className="pointer-events-none absolute bottom-1.5 right-2 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[9px] text-muted/70 opacity-0 transition-opacity duration-150 group-focus-within/field:opacity-100">
-            / comandos
-          </span>
           {/* Contador sutil al acercarse al límite */}
           {input.length > MAX_INPUT * 0.8 && (
             <span
@@ -771,13 +814,18 @@ export function AsistenteChat({
             </span>
           )}
         </div>
+        {/* Badge del atajo "/" como ítem flex centrado: solo visible
+            cuando el composer tiene el foco (group/field en el form). */}
+        <span className="pointer-events-none shrink-0 self-center rounded border border-white/10 bg-white/5 px-2.5 py-1.5 font-mono text-[9px] leading-none text-muted/70 opacity-0 transition-opacity duration-150 group-focus-within/field:opacity-100">
+          / comandos
+        </span>
         {pending ? (
           <button
             type="button"
             onClick={stopGeneration}
             aria-label="Detener generación"
             title="Detener"
-            className="entrophy-send entrophy-send-stop shrink-0"
+            className="entrophy-send entrophy-send-stop w-10 shrink-0 self-center"
           >
             <Square size={14} className="fill-current" />
           </button>
@@ -786,7 +834,7 @@ export function AsistenteChat({
             type="submit"
             disabled={!input.trim()}
             aria-label="Enviar mensaje"
-            className="entrophy-send shrink-0"
+            className="entrophy-send w-10 shrink-0 self-center"
           >
             <Send size={17} />
           </button>
@@ -1023,13 +1071,18 @@ export function AsistenteChat({
                 <div className="entrophy-rise">
                   <EntrophyOrb size={64} />
                 </div>
-                <div className="entrophy-rise" style={{ animationDelay: '0.1s' }}>
+                {/* Saludo personalizado (nombre + franja horaria) con
+                    micro-entrada de 180ms; fallback estático mientras
+                    carga el operador. */}
+                <div className="entrophy-welcome-in text-center">
                   <p className="font-display text-2xl font-bold text-bone">
-                    Hola, soy {prefs?.assistant_name ?? 'Entrophy'}
+                    {welcome?.title ?? `Hola, soy ${prefs?.assistant_name ?? 'Entrophy'}`}
                   </p>
-                  <p className="mt-1 text-sm text-muted">Tu copiloto en Gravity Labs.</p>
+                  <p className="mt-1 text-sm text-muted">
+                    {welcome?.subtitle ?? 'Tu copiloto en Gravity Labs.'}
+                  </p>
                 </div>
-                <div className="entrophy-rise flex flex-wrap justify-center gap-2" style={{ animationDelay: '0.2s' }}>
+                <div className="entrophy-welcome-in flex flex-wrap items-center justify-center gap-2" style={{ animationDelay: '80ms' }}>
                   {suggestions.map((s) => (
                     <button
                       key={s}
@@ -1040,6 +1093,17 @@ export function AsistenteChat({
                       {s}
                     </button>
                   ))}
+                  {/* Remix discreto: vuelve a barajar las sugerencias
+                      sin romper la limpieza visual del bloque */}
+                  <button
+                    type="button"
+                    onClick={remixSuggestions}
+                    title="Mezclar sugerencias"
+                    aria-label="Mezclar sugerencias"
+                    className="rounded-full p-1.5 text-muted/60 transition-colors hover:bg-white/5 hover:text-bone focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545]"
+                  >
+                    <Shuffle size={13} />
+                  </button>
                 </div>
                 {composer}
               </div>
@@ -1271,6 +1335,10 @@ const mdComponents = {
 // localStorage — el backend aún no tiene columna de pin).
 
 const PINNED_KEY = 'entrophy-pinned-chats';
+// Persistencia suave de la bienvenida: último índice de saludo usado
+// y últimas sugerencias mostradas (ambos en sessionStorage).
+const WELCOME_KEY = 'entrophy-welcome-idx';
+const SUGGEST_KEY = 'entrophy-suggest-last';
 
 function loadPinned(): string[] {
   try {
