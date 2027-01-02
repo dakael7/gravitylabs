@@ -32,7 +32,8 @@ export interface MobileNavItem {
   icon: string;
 }
 
-const ICONS: Record<string, LucideIcon> = {
+// Registro iconName → componente Lucide, compartido con AdminSidebar.
+export const ICONS: Record<string, LucideIcon> = {
   LayoutDashboard,
   Sparkles,
   Users,
