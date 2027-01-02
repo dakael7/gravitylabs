@@ -1558,8 +1558,8 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 42px;
-  height: 42px;
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
   border: 1px solid rgba(220, 233, 157, 0.35);
   border-radius: 9999px;

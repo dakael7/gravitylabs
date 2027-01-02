@@ -623,7 +623,9 @@ export function AsistenteChat({
   const taRef = useRef<HTMLTextAreaElement>(null);
   const autoGrow = (el: HTMLTextAreaElement) => {
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
+    // Cap 120px = max-h-[120px] del textarea: a partir de ahí el
+    // overflow-y-auto muestra scroll interno en vez de seguir creciendo.
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
   };
 
   // ---------- Composer: chips de contexto, adjuntos y comandos "/" ----------
@@ -840,8 +842,8 @@ export function AsistenteChat({
         }}
         className={
           showEmpty
-            ? `entrophy-composer entrophy-composer-pill group/field relative z-10 flex min-h-[56px] w-full ${isMultiline ? 'items-end' : 'items-center'} gap-3 rounded-3xl border border-[#a3b545]/25 bg-black/40 px-4 py-2 backdrop-blur-md`
-            : `entrophy-composer entrophy-composer-pill group/field relative z-[1] mx-3 mb-3 mt-auto flex min-h-[56px] w-[calc(100%-1.5rem)] ${isMultiline ? 'items-end' : 'items-center'} gap-3 self-center rounded-3xl border border-[#a3b545]/15 bg-black/40 px-4 py-2 backdrop-blur-md`
+            ? `entrophy-composer entrophy-composer-pill group/field relative z-10 flex min-h-[56px] w-full ${isMultiline ? 'items-end' : 'items-center'} gap-3 rounded-full border border-[#a3b545]/25 bg-black/40 px-3.5 py-2 backdrop-blur-md`
+            : `entrophy-composer entrophy-composer-pill group/field relative z-[1] mx-3 mb-3 mt-auto flex min-h-[56px] w-[calc(100%-1.5rem)] ${isMultiline ? 'items-end' : 'items-center'} gap-3 self-center rounded-full border border-[#a3b545]/15 bg-black/40 px-3.5 py-2 backdrop-blur-md`
         }
       >
         {/* Adjuntar (stub): el backend aún no procesa binarios; el nombre
@@ -851,7 +853,7 @@ export function AsistenteChat({
           onClick={() => fileRef.current?.click()}
           title="Adjuntar archivo (el contenido se referencia por nombre)"
           aria-label="Adjuntar archivo"
-          className="flex h-8 w-8 shrink-0 items-center justify-center self-center rounded-xl text-muted transition-colors hover:bg-white/10 hover:text-bone focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545]"
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center self-center rounded-xl p-0 text-muted leading-none transition-colors hover:bg-white/10 hover:text-bone focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545]"
         >
           <Paperclip size={15} />
         </button>
@@ -878,7 +880,7 @@ export function AsistenteChat({
           title="Chips de contexto"
           aria-label="Alternar chips de contexto"
           aria-pressed={showCtxPresets}
-          className={`flex h-8 w-8 shrink-0 items-center justify-center self-center rounded-xl transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545] ${
+          className={`inline-flex h-9 w-9 shrink-0 items-center justify-center self-center rounded-xl p-0 leading-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a3b545] ${
             ctxChips.length > 0 || showCtxPresets
               ? 'bg-[#a3b545]/15 text-[#cfe08a]'
               : 'text-muted hover:bg-white/10 hover:text-bone'
@@ -887,12 +889,12 @@ export function AsistenteChat({
           <Tag size={16} />
         </button>
         <div className="relative min-w-0 flex-1">
-          {/* Una sola línea: h-6/leading-6 = 24px de alto de texto,
-              alineado al centro del eje único del composer. py-0 evita
-              padding vertical que desplace placeholder/caret.
-              autoGrow (scrollHeight) solo lo hace crecer si hay salto
-              de línea; clases explícitas sin inputCls para alto fijo.
-              overflow-y-hidden: nunca scrollbar interno. */}
+          {/* Eje vertical estricto: el textarea es una caja de
+              22px (text-[15px]/leading-[22px]) sin padding ni margin
+              heredados — p-0 m-0 evita que el placeholder suba.
+              autoGrow (scrollHeight, cap 120px) solo lo hace crecer
+              con saltos de línea; overflow-y-auto permite scroll
+              interno solo cuando supera max-h. */}
           <textarea
             ref={taRef}
             value={input}
@@ -945,7 +947,7 @@ export function AsistenteChat({
             placeholder="Pregúntale a Entrophy…"
             rows={1}
             maxLength={8000}
-            className="my-auto h-6 min-h-[24px] w-full resize-none overflow-y-hidden border-0 bg-transparent px-2 py-0 text-sm leading-6 text-bone outline-none focus:border-0"
+            className="block h-[22px] max-h-[120px] w-full flex-1 resize-none overflow-y-auto border-0 bg-transparent p-0 m-0 self-center text-[15px] leading-[22px] text-bone outline-none placeholder:leading-[22px]"
           />
           {/* Contador sutil al acercarse al límite */}
           {input.length > MAX_INPUT * 0.8 && (
@@ -969,7 +971,7 @@ export function AsistenteChat({
             onClick={stopGeneration}
             aria-label="Detener generación"
             title="Detener"
-            className="entrophy-send entrophy-send-stop w-10 shrink-0 self-center"
+            className="entrophy-send entrophy-send-stop inline-flex w-10 shrink-0 items-center justify-center self-center p-0 leading-none"
           >
             <Square size={14} className="fill-current" />
           </button>
@@ -978,7 +980,7 @@ export function AsistenteChat({
             type="submit"
             disabled={!input.trim()}
             aria-label="Enviar mensaje"
-            className="entrophy-send w-10 shrink-0 self-center"
+            className="entrophy-send inline-flex w-10 shrink-0 items-center justify-center self-center p-0 leading-none"
           >
             <Send size={17} />
           </button>
